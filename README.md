@@ -33,9 +33,10 @@ Local preview: `node scripts/build-manifest.mjs && python3 -m http.server`, then
 * WebXR only works over HTTPS or on `localhost`, so use the Pages site rather than opening the file.
 * Without a headset, **walk on this screen** runs the same renderer with keyboard and mouse.
 
-A worker runs the city and typesets it onto panes of characters that stand still around your head. The page draws every
-character at its real depth for each eye, at the headset's own frame rate. Type size adapts to the speed of the device
-(or can be fixed in the menu, left stick click).
+One to three workers (depending on the number of cores) run the city and typeset it onto panes of characters that stand
+still around your head. What is far away is set in smaller type. The page draws every character at its real depth for each
+eye, at the headset's own frame rate. Detail settles in the first seconds and after that only goes down, if the typesetting
+or the headset cannot keep up. It can also be fixed in the menu (left stick click, **detail**).
 
 One-time setup: in *Settings → Pages*, set **Source** to **GitHub Actions**.
 (If Pages is instead served straight from the branch, the portal falls back to listing `models/` via the GitHub API.)

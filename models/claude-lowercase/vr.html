@@ -125,18 +125,19 @@ function tube(ch,x,y){
 /* ---------- type --------------------------------------------------------------------------------------------
    the city is set on panes of character cells. C, R, N and ASP describe the pane that is being set right now.
    the page cuts the glyphs, weighs their ink and tells the typesetter how heavy each one is. */
-let C=0,R=0,N=0,ASP=1.7;                       // columns, rows, cells, cell height / width
+let C=0,R=0,N=0,ASP=1.7,CX=0,CY=0;             // columns, rows, cells, cell height / width, and where straight ahead is
 const INK=new Float32Array(128);               // how much of its cell each glyph covers (measured, not assumed)
 const LV=24, RAMPS=[' .'], RAMP=[];            // RAMP[id][level] -> glyph
 const ramp=s=>RAMPS.push(s)-1;
 const Term={ cap:0,data:null,mask:null,
-  size(){ this.data=new Uint8Array(N*4); const n=((C+1)>>1)*R*3; this.gb=new Float32Array(n+4096);this.gt=new Float32Array(n+4096);this.gu=new Uint8Array(n+4096) },
-  /* light leaks out of bright characters a little, like it does on glass */
+  size(){ this.data=new Uint8Array(N*4) },
+  /* light leaks out of bright characters a little, like it does on glass. coarse and fine characters leak into the same air */
+  air(c,r){ this.gw=(c+1)>>1;this.gr=r; const n=this.gw*r*3; if(!this.gb||this.gb.length<n){ this.gb=f32(n);this.gt=f32(n);this.gu=u8(n) } this.gb.fill(0,0,n) },
+  gather(ox,oy,q){ const {gb,gw,data}=this,a=.5/(q*q); for(let j=0,p=0;j<R;j++){ const y=((j+oy+.5)/q|0)*gw; for(let i=0;i<C;i++,p+=4){ const c=data[p+3]; if(!c)continue; const k=INK[c+32]*a,o=(y+((i+ox+.5)/q>>1))*3; gb[o]+=data[p]*k; gb[o+1]+=data[p+1]*k; gb[o+2]+=data[p+2]*k } } },
   leak(){
-    const {gb,gt,gu,data}=this, gw=this.gw=(C+1)>>1, w3=gw*3, e=w3*R; gb.fill(0,0,e);
-    for(let j=0,p=0;j<R;j++)for(let i=0;i<C;i++,p+=4){ const c=data[p+3]; if(!c)continue; const k=INK[c+32]*.5,q=(j*gw+(i>>1))*3; gb[q]+=data[p]*k; gb[q+1]+=data[p+1]*k; gb[q+2]+=data[p+2]*k; }
+    const {gb,gt,gu,gw,gr}=this, w3=gw*3, e=w3*gr;
     for(let n=0;n<2;n++){
-      for(let j=0;j<R;j++)for(let i=0;i<gw;i++)for(let h=0;h<3;h++){ const q=(j*gw+i)*3+h, a=i>0?gb[q-3]:gb[q],b=i<gw-1?gb[q+3]:gb[q],c=i>1?gb[q-6]:a,d=i<gw-2?gb[q+6]:b; gt[q]=(gb[q]*2+(a+b)*1.6+(c+d)*.9)*.143; }
+      for(let j=0;j<gr;j++)for(let i=0;i<gw;i++)for(let h=0;h<3;h++){ const q=(j*gw+i)*3+h, a=i>0?gb[q-3]:gb[q],b=i<gw-1?gb[q+3]:gb[q],c=i>1?gb[q-6]:a,d=i<gw-2?gb[q+6]:b; gt[q]=(gb[q]*2+(a+b)*1.6+(c+d)*.9)*.143; }
       for(let q=0;q<e;q++) gb[q]=gt[q]*.4+((q>=w3?gt[q-w3]:gt[q])+(q<e-w3?gt[q+w3]:gt[q]))*.3;
     }
     for(let q=0;q<e;q++)gu[q]=min(255,gb[q]);
@@ -371,12 +372,12 @@ function airNear(x,y,z){ // the quick version, for rain
    has already decided on (edges, letters), cv how strongly. the second set (zm, im..) is the wet-ground mirror. */
 const SKY=-1, SIGN=-1000000;                   // ib: >=0 face, -1 sky, <=-2 round things, <=SIGN neon
 let zb,ib,ov,cv,zm,im,om,cm,wet,hR,hG,hB,rowL,rowR;
-function setGrid(c,r){ C=c;R=r;N=C*R;ASP=1; const m=Term.cap||0; if(N>m){ Term.cap=N; zb=f32(N);ib=i32(N);ov=u8(N);cv=f32(N);zm=f32(N);im=i32(N);om=u8(N);cm=f32(N);wet=u8(N);hR=f32(N);hG=f32(N);hB=f32(N);rowL=f32(520);rowR=f32(520); Term.size() } }
+function setGrid(c,r){ C=c;R=r;N=C*R;CX=C/2;CY=R/2; const m=Term.cap||0; if(N>m){ Term.cap=N; zb=f32(N);ib=i32(N);ov=u8(N);cv=f32(N);zm=f32(N);im=i32(N);om=u8(N);cm=f32(N);wet=u8(N);hR=f32(N);hG=f32(N);hB=f32(N);rowL=f32(520);rowR=f32(520); Term.size() } }
 
 function aim(K,x,y,z,yaw,pitch,fov){
   const a=cos(yaw),b=sin(yaw),c=cos(pitch),d=sin(pitch);
   K.x=x;K.y=y;K.z=z;K.yaw=yaw;K.pitch=pitch;K.fov=fov; K.fx=c*a;K.fy=d;K.fz=c*b; K.rx=-b;K.ry=0;K.rz=a; K.ux=-d*a;K.uy=c;K.uz=-d*b;
-  K.kx=C/2/tan(fov/2);K.ky=K.kx/ASP;K.ix=1/K.kx;K.iy=1/K.ky;K.tx=C/2/K.kx;K.ty=R/2/K.ky; return K;
+  K.kx=CX/tan(fov/2);K.ky=K.kx/ASP;K.ix=1/K.kx;K.iy=1/K.ky;K.tx=CX/K.kx;K.ty=CY/K.ky; K.tl=K.tr=K.tx;K.tu=K.td=K.ty; return K;
 }
 /* the same eye, underneath the puddle */
 function mirrorOf(K,M,h){ Object.assign(M,K); M.y=2*h-K.y; M.fy=-K.fy; M.uy=-K.uy; M.ux=K.ux; M.uz=K.uz; M.ux=K.ux; M.ry=0; M.fx=K.fx; M.fz=K.fz; return M; }
@@ -392,10 +393,10 @@ function scan(K,ox,oy,oz,ux,uy,uz,w,vx,vy,vz,h,nx,ny,nz,D){
     ax=(ux*K.rx+uy*K.ry+uz*K.rz)*w,ay=(ux*K.ux+uy*K.uy+uz*K.uz)*w,az=(ux*K.fx+uy*K.fy+uz*K.fz)*w,
     bx=(vx*K.rx+vy*K.ry+vz*K.rz)*h,by=(vx*K.ux+vy*K.uy+vz*K.uz)*h,bz=(vx*K.fx+vy*K.fy+vz*K.fz)*h;
   qx[0]=x0;qy[0]=y0;qz[0]=z0;qx[1]=x0+ax;qy[1]=y0+ay;qz[1]=z0+az;qx[2]=x0+ax+bx;qy[2]=y0+ay+by;qz[2]=z0+az+bz;qx[3]=x0+bx;qy[3]=y0+by;qz[3]=z0+bz;
-  let o1=0,o2=0,o3=0,o4=0,o5=0; const tx=K.tx,ty=K.ty;
-  for(let i=0;i<4;i++){ const x=qx[i],y=qy[i],z=qz[i]; if(z<NEAR)o1++; if(x>z*tx)o2++; if(-x>z*tx)o3++; if(y>z*ty)o4++; if(-y>z*ty)o5++; }
+  let o1=0,o2=0,o3=0,o4=0,o5=0; const tl=K.tl,tr=K.tr,tu=K.tu,td=K.td;
+  for(let i=0;i<4;i++){ const x=qx[i],y=qy[i],z=qz[i]; if(z<NEAR)o1++; if(x>z*tr)o2++; if(-x>z*tl)o3++; if(y>z*tu)o4++; if(-y>z*td)o5++; }
   if(o1==4||o2==4||o3==4||o4==4||o5==4)return false;
-  let n=0; const kx=K.kx,ky=K.ky,cx=C/2,cy=R/2;
+  let n=0; const kx=K.kx,ky=K.ky,cx=CX,cy=CY;
   if(o1==0)for(;n<4;n++){ const i=1/qz[n]; px_[n]=cx+kx*qx[n]*i; py_[n]=cy-ky*qy[n]*i }
   else for(let i=0;i<4;i++){ const j=(i+1)&3,za=qz[i],zc=qz[j];                         // cut off what is behind the eye
     if(za>=NEAR){ const q=1/za; px_[n]=cx+kx*qx[i]*q; py_[n++]=cy-ky*qy[i]*q }
@@ -420,7 +421,7 @@ function drawFace(f,K,mir){
 /* can the camera see any of this chunk? */
 function inView(K,c){
   const lo=c.lo,hi=c.hi, t=(nx,ny,nz)=>nx*((nx>0?hi:lo)[0]-K.x)+ny*((ny>0?hi:lo)[1]-K.y)+nz*((nz>0?hi:lo)[2]-K.z)>=0;
-  return t(K.fx,K.fy,K.fz)&&t(K.rx+K.fx*K.tx,K.ry+K.fy*K.tx,K.rz+K.fz*K.tx)&&t(K.fx*K.tx-K.rx,K.fy*K.tx-K.ry,K.fz*K.tx-K.rz)&&t(K.fx*K.ty-K.ux,K.fy*K.ty-K.uy,K.fz*K.ty-K.uz)&&t(K.fx*K.ty+K.ux,K.fy*K.ty+K.uy,K.fz*K.ty+K.uz);
+  return t(K.fx,K.fy,K.fz)&&t(K.rx+K.fx*K.tl,K.ry+K.fy*K.tl,K.rz+K.fz*K.tl)&&t(K.fx*K.tr-K.rx,K.fy*K.tr-K.ry,K.fz*K.tr-K.rz)&&t(K.fx*K.tu-K.ux,K.fy*K.tu-K.uy,K.fz*K.tu-K.uz)&&t(K.fx*K.td+K.ux,K.fy*K.td+K.uy,K.fz*K.td+K.uz);
 }
 function drawChunkFaces(c,K,mir,h){
   const F=c.f,k=K.kx;
@@ -457,9 +458,9 @@ function drawLine(x0,y0,z0,x1,y1,z1,f){
 function line3(K,ax,ay,az,bx,by,bz,f){
   ax-=K.x;ay-=K.y;az-=K.z;bx-=K.x;by-=K.y;bz-=K.z;
   let x0=ax*K.rx+ay*K.ry+az*K.rz,y0=ax*K.ux+ay*K.uy+az*K.uz,z0=ax*K.fx+ay*K.fy+az*K.fz, x1=bx*K.rx+by*K.ry+bz*K.rz,y1=bx*K.ux+by*K.uy+bz*K.uz,z1=bx*K.fx+by*K.fy+bz*K.fz;
-  if(z0<NEAR&&z1<NEAR)return; if(x0>z0*K.tx&&x1>z1*K.tx||-x0>z0*K.tx&&-x1>z1*K.tx||y0>z0*K.ty&&y1>z1*K.ty||-y0>z0*K.ty&&-y1>z1*K.ty)return;
+  if(z0<NEAR&&z1<NEAR)return; if(x0>z0*K.tr&&x1>z1*K.tr||-x0>z0*K.tl&&-x1>z1*K.tl||y0>z0*K.tu&&y1>z1*K.tu||-y0>z0*K.td&&-y1>z1*K.td)return;
   if(z0<NEAR){const t=(NEAR-z0)/(z1-z0);x0+=(x1-x0)*t;y0+=(y1-y0)*t;z0=NEAR} else if(z1<NEAR){const t=(NEAR-z1)/(z0-z1);x1+=(x0-x1)*t;y1+=(y0-y1)*t;z1=NEAR}
-  z0=1/z0;z1=1/z1; drawLine(C/2+K.kx*x0*z0,R/2-K.ky*y0*z0,z0,C/2+K.kx*x1*z1,R/2-K.ky*y1*z1,z1,f);
+  z0=1/z0;z1=1/z1; drawLine(CX+K.kx*x0*z0,CY-K.ky*y0*z0,z0,CX+K.kx*x1*z1,CY-K.ky*y1*z1,z1,f);
 }
 function drawChunkLines(c,K){
   const A=c.l;
@@ -479,7 +480,7 @@ function skin(r,g,b,o){ const n=min(nR++,RN-1); RR[n]=r;RG[n]=g;RB[n]=b;RE[n]=o.
 function capsule(K,mir,ax,ay,az,ra,bx,by,bz,rb,s){
   ax-=K.x;ay-=K.y;az-=K.z;bx-=K.x;by-=K.y;bz-=K.z;
   const za=ax*K.fx+ay*K.fy+az*K.fz,zc=bx*K.fx+by*K.fy+bz*K.fz; if(za<.15||zc<.15)return;
-  const xa=(ax*K.rx+ay*K.ry+az*K.rz)/za,ya=-(ax*K.ux+ay*K.uy+az*K.uz)/za,xb=(bx*K.rx+by*K.ry+bz*K.rz)/zc,yb=-(bx*K.ux+by*K.uy+bz*K.uz)/zc, m=.42*K.ix, r0=max(ra/za,m),r1=max(rb/zc,m), cx=C/2,cy=R/2;
+  const xa=(ax*K.rx+ay*K.ry+az*K.rz)/za,ya=-(ax*K.ux+ay*K.uy+az*K.uz)/za,xb=(bx*K.rx+by*K.ry+bz*K.rz)/zc,yb=-(bx*K.ux+by*K.uy+bz*K.uz)/zc, m=.42*K.ix, r0=max(ra/za,m),r1=max(rb/zc,m), cx=CX,cy=CY;
   const i0=max(0,floor(cx+K.kx*min(xa-r0,xb-r1))),i1=min(C-1,floor(cx+K.kx*max(xa+r0,xb+r1))),j0=max(0,floor(cy+K.ky*min(ya-r0,yb-r1))),j1=min(R-1,floor(cy+K.ky*max(ya+r0,yb+r1)));
   const dx=xb-xa,dy=yb-ya,l=1/(dx*dx+dy*dy+1e-9), Z=mir?zm:zb,I=mir?im:ib,V=mir?cm:cv,O=mir?om:ov, id=-2-s;
   const lx=RLx[s]*K.rx+RLy[s]*K.ry+RLz[s]*K.rz,ly=RLx[s]*K.ux+RLy[s]*K.uy+RLz[s]*K.uz,lz=-(RLx[s]*K.fx+RLy[s]*K.fy+RLz[s]*K.fz);
@@ -490,7 +491,7 @@ function capsule(K,mir,ax,ay,az,ra,bx,by,bz,rb,s){
 }
 function dome(K,mir,x,y,z,ra,h,s){ // the top half of an ellipsoid; you can stand under it and look up
   const dx=x-K.x,dy=y-K.y,dz=z-K.z, zc=dx*K.fx+dy*K.fy+dz*K.fz; if(zc<.3)return;
-  const cx=C/2,cy=R/2, X=(dx*K.rx+dy*K.ry+dz*K.rz)/zc,Y=-(dx*K.ux+dy*K.uy+dz*K.uz)/zc, r=ra*1.3/max(.3,zc-ra*.5);
+  const cx=CX,cy=CY, X=(dx*K.rx+dy*K.ry+dz*K.rz)/zc,Y=-(dx*K.ux+dy*K.uy+dz*K.uz)/zc, r=ra*1.3/max(.3,zc-ra*.5);
   const i0=max(0,floor(cx+K.kx*(X-r))),i1=min(C-1,floor(cx+K.kx*(X+r))),j0=max(0,floor(cy+K.ky*(Y-r))),j1=min(R-1,floor(cy+K.ky*(Y+r))), Z=mir?zm:zb,I=mir?im:ib,V=mir?cm:cv,O=mir?om:ov,id=-2-s, ia=1/ra,ih=1/h, px=-dx*ia,py=-dy*ih,pz=-dz*ia,c=px*px+py*py+pz*pz-1;
   for(let j=j0;j<=j1;j++){ const b=-(j+.5-cy)*K.iy; for(let i=i0,p=j*C+i0;i<=i1;i++,p++){ const a=(i+.5-cx)*K.ix;
     const ex=(K.fx+K.rx*a+K.ux*b)*ia,ey=(K.fy+K.ry*a+K.uy*b)*ih,ez=(K.fz+K.rz*a+K.uz*b)*ia, A=ex*ex+ey*ey+ez*ez,B=px*ex+py*ey+pz*ez,D=B*B-A*c; if(D<0)continue; const q=sqrt(D);
@@ -530,7 +531,7 @@ const fBit=f32(1),iBit=new Int32Array(fBit.buffer), POW2=new Float64Array(96).ma
 function grain(s){ fBit[0]=fU; const a=(iBit[0]>>23)-126; fBit[0]=fV; const b=(iBit[0]>>23)-126; return hash(floor(U*POW2[a+48]),floor(V*POW2[b+48]),s+a*7+b*131); }
 
 function locate(f,i,j,iz,K){
-  const z=1/iz,a=(i+.5-C/2)*K.ix,b=-(j+.5-R/2)*K.iy, dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b;
+  const z=1/iz,a=(i+.5-CX)*K.ix,b=-(j+.5-CY)*K.iy, dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b;
   wx=K.x+dx*z;wy=K.y+dy*z;wz=K.z+dz*z; Zd=z*sqrt(1+a*a+b*b);
   const ux=FUX[f],uy=FUY[f],uz=FUZ[f],vx=FVX[f],vy=FVY[f],vz=FVZ[f],nx=FNX[f],ny=FNY[f],nz=FNZ[f], rx=wx-FOX[f],ry=wy-FOY[f],rz=wz-FOZ[f];
   U=rx*ux+ry*uy+rz*uz;V=rx*vx+ry*vy+rz*vz; Ud=dx*ux+dy*uy+dz*uz;Vd=dx*vx+dy*vy+dz*vz;Nd=-(dx*nx+dy*ny+dz*nz);
@@ -651,7 +652,7 @@ let sW=0,sL=0,openness=0,dawn=0;
 const DECK=76, FOG={r:.030,g:.027,b:.064,d:.0105};
 const per=(x,p,gx,gy,f)=>{ if(f>p*.45)return 0; const o=round(x/p)*p-x; return abs(o)>f*.76?0:iso(o,gx,gy) };
 function sky(i,j,K){
-  const a=(i+.5-C/2)*K.ix,b=-(j+.5-R/2)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b,h=sqrt(dx*dx+dz*dz);
+  const a=(i+.5-CX)*K.ix,b=-(j+.5-CY)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b,h=sqrt(dx*dx+dz*dz);
   sC=0;sJ=0;sM=rAir; const warm=dawn;
   if(dy>.004){ // the underside of uppercase
     const t=(DECK-K.y)/dy,X=K.x+dx*t,Z=K.z+dz*t,far=t*sqrt(h*h+dy*dy),tj=t*K.uy*K.iy/dy, xI=t*K.rx*K.ix,zI=t*K.rz*K.ix,xJ=dx*tj-t*K.ux*K.iy,zJ=dz*tj-t*K.uz*K.iy, fx=abs(xI)+abs(xJ),fz=abs(zI)+abs(zJ), k=exp(-far/150), e=warm*smooth(-190,110,X);
@@ -668,7 +669,7 @@ function sky(i,j,K){
 /* past the shutter: an actual morning */
 let SUNUP=0;
 function morning(i,j,K){
-  const a=(i+.5-C/2)*K.ix,b=-(j+.5-R/2)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b,h=max(.05,dx),az=dz/h-.045,el=dy/h, u=SUNUP,sy=lerp(-.09,.118,u),d=hypot(az,el-sy),r=.072,k=.13+.87*dawn;
+  const a=(i+.5-CX)*K.ix,b=-(j+.5-CY)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b,h=max(.05,dx),az=dz/h-.045,el=dy/h, u=SUNUP,sy=lerp(-.09,.118,u),d=hypot(az,el-sy),r=.072,k=.13+.87*dawn;
   sC=0;sM=rSky; const g=exp(-max(0,d-r)*4.4)*dawn, hi=smooth(-.02,.46,el+abs(az)*.12);
   // the horizon goes from magenta to gold while the night above it drains into blue
   sR=k*(lerp(lerp(1.0,1.45,u),lerp(.17,.44,u),hi)+g*1.5);sG=k*(lerp(lerp(.27,.80,u),lerp(.13,.46,u),hi)+g*.95);sB=k*(lerp(lerp(.36,.36,u),lerp(.42,.84,u),hi)+g*.30); sJ=(noise(az*8,el*52,7)-.55)*9;
@@ -681,9 +682,9 @@ function morning(i,j,K){
 let glareV=0;
 function glare(K){
   if(dawn<.02){glareV=0;return} const sy=lerp(-.09,.118,SUNUP),l=1/hypot(1,sy,.045),q=K.fx+K.fy*sy+K.fz*.045;
-  if(q>.2){ const si=C/2+K.kx*(K.rx+K.rz*.045)/q,sj=R/2-K.ky*(K.ux+K.uy*sy+K.uz*.045)/q; if(si>=0&&sj>=0&&si<C&&sj<R){ let n=0; for(let v=-2;v<3;v++)for(let u=-2;u<3;u++){ const i=floor(si+u*.028*K.kx),j=floor(sj+v*.028*K.ky); if(i>=0&&j>=0&&i<C&&j<R){const f=ib[j*C+i]; if(f>=0&&FM[f]==LOUVRE)n++} } glareV+=(n/25-glareV)*.22 } }
+  if(q>.2){ const si=CX+K.kx*(K.rx+K.rz*.045)/q,sj=CY-K.ky*(K.ux+K.uy*sy+K.uz*.045)/q; if(si>=0&&sj>=0&&si<C&&sj<R){ let n=0; for(let v=-2;v<3;v++)for(let u=-2;u<3;u++){ const i=floor(si+u*.028*K.kx),j=floor(sj+v*.028*K.ky); if(i>=0&&j>=0&&i<C&&j<R){const f=ib[j*C+i]; if(f>=0&&FM[f]==LOUVRE)n++} } glareV+=(n/25-glareV)*.22 } }
   const B=glareV*dawn*smooth(-.08,.04,sy); if(B<.01)return;
-  for(let j=0,p=0;j<R;j++){ const y=-(j+.5-R/2)*K.iy; for(let i=0;i<C;i++,p++){ const x=(i+.5-C/2)*K.ix,c=(q+x*(K.rx+K.rz*.045)+y*(K.ux+K.uy*sy+K.uz*.045))*l/sqrt(1+x*x+y*y); if(c<.1)continue; const d=sqrt(max(0,1-c*c))/c,k=B*(.46*exp(-d*5.5)+.15*exp(-d*1.8)); hR[p]+=k;hG[p]+=k*.62;hB[p]+=k*.27 } }
+  for(let j=0,p=0;j<R;j++){ const y=-(j+.5-CY)*K.iy; for(let i=0;i<C;i++,p++){ const x=(i+.5-CX)*K.ix,c=(q+x*(K.rx+K.rz*.045)+y*(K.ux+K.uy*sy+K.uz*.045))*l/sqrt(1+x*x+y*y); if(c<.1)continue; const d=sqrt(max(0,1-c*c))/c,k=B*(.46*exp(-d*5.5)+.15*exp(-d*1.8)); hR[p]+=k;hG[p]+=k*.62;hB[p]+=k*.27 } }
 }
 let fgR=0,fgG=0,fgB=0;
 function fogColor(dx,dy,dz,h){
@@ -712,21 +713,21 @@ function drawSigns(K,mir,h){
     const zc=dx*K.fx+dy*K.fy+dz*K.fz, rad=max(S.W,S.H)*.6; if(zc<-rad)continue; const D=hypot(dx,dy,dz); if(D>S.far)continue;
     const sg=back?-1:1, tw=back&&!S.bk?-1:1, ux=S.ux*tw,uz=S.uz*tw,n=S.t.length;
     if(zc>rad*.3&&S.lh*K.ky/zc<5.2){ // small: letters as characters
-      const hd=S.v?-S.adv:0, k0=-(n-1)/2, at=k=>{ const px=dx+ux*S.adv*(S.v?0:k),py=dy+hd*k,pz=dz+uz*S.adv*(S.v?0:k), z=px*K.fx+py*K.fy+pz*K.fz; return [C/2+K.kx*(px*K.rx+pz*K.rz)/z,R/2-K.ky*(px*K.ux+py*K.uy+pz*K.uz)/z,1/z] };
+      const hd=S.v?-S.adv:0, k0=-(n-1)/2, at=k=>{ const px=dx+ux*S.adv*(S.v?0:k),py=dy+hd*k,pz=dz+uz*S.adv*(S.v?0:k), z=px*K.fx+py*K.fy+pz*K.fz; return [CX+K.kx*(px*K.rx+pz*K.rz)/z,CY-K.ky*(px*K.ux+py*K.uy+pz*K.uz)/z,1/z] };
       const A=at(k0),B=at(-k0); if(A[2]<=0||B[2]<=0)continue; const m=[(A[0]+B[0])/2,(A[1]+B[1])/2], span=S.v?abs(B[1]-A[1]):abs(B[0]-A[0]), sp=n>1?span/(n-1):1; if(sp<.62)continue;
       const st=sp<2.1?1:round(sp*.86), q0=round((S.v?m[1]:m[0])-.5-st*(n-1)/2), sl0=S.v?(B[0]-A[0])/max(1,span):(B[1]-A[1])/max(1,span), sl=abs(sl0*st*(n-1))<3.2?0:sl0;
       if((S.v?m[0]:m[1])<-2)continue;
       for(let q=-1;q<=st*(n-1)+1;q++){ const l=q%st==0?q/st:-1, u=q0+q, w=S.v?floor(m[0]+(u+.5-m[1])*sl):floor(m[1]+(u+.5-m[0])*sl), i=S.v?w:u,j=S.v?u:w; if(i<0||j<0||i>=C||j>=R)continue;
-        const p=j*C+i, z=lerp(A[2],B[2],sat(q/max(1,st*(n-1)))); if(mir?(!wet[p]||z>=zb[p]||z*1.02<zm[p]):(ib[p]>=0?z*1.02+2e-4<PA[ib[p]]*(i+.5)+PB[ib[p]]*(j+.5)+PC[ib[p]]:z<zb[p]))continue;
+        const p=j*C+i, z=lerp(A[2],B[2],sat(q/max(1,st*(n-1)))); if(mir?(!wet[p]||z>=zb[p]||z*1.02<zm[p]):(ib[p]>=0?(!cv[p]||z*1.02+2e-4<zb[p])&&z*1.02+2e-4<PA[ib[p]]*(i+.5)+PB[ib[p]]*(j+.5)+PC[ib[p]]:z<zb[p]))continue;
         if(l<0||l>=n||S.t[l]==' '){ if(S.b>.3&&S.on>.3){O[p]=32;if(!mir)cv[p]=1} continue }
         Z[p]=max(z,Z[p]);I[p]=SIGN-(S.i*SIGNW+l);O[p]=code(S.t[l]);Q[p]=1.05; }
       continue }
     const x0=S.x-ux*S.W/2,z0=S.z-uz*S.W/2,y0=S.y-S.H/2, nx=S.nx*sg,nz=S.nz*sg;
     if(!scan(K,x0,y0,z0,ux,0,uz,S.W,0,1,0,S.H,nx,0,nz,nx*S.x+nz*S.z))continue;
     const iu=1/S.unit, a0=-nx*(K.x-x0)-nz*(K.z-z0);
-    for(let j=s0;j<=s1;j++){ let i=max(0,ceil(rowL[j]-.5)); const e=min(C-1,ceil(rowR[j]-.5)-1); let p=j*C+i,z=eA*(i+.5)+eB*(j+.5)+eC; const b=-(j+.5-R/2)*K.iy;
+    for(let j=s0;j<=s1;j++){ let i=max(0,ceil(rowL[j]-.5)); const e=min(C-1,ceil(rowR[j]-.5)-1); let p=j*C+i,z=eA*(i+.5)+eB*(j+.5)+eC; const b=-(j+.5-CY)*K.iy;
       for(;i<=e;i++,p++,z+=eA){ if(z<=Z[p]*.995||(mir&&(!wet[p]||z>=zb[p])))continue;
-        const t=1/z,a=(i+.5-C/2)*K.ix,X=K.x+(K.fx+K.rx*a+K.ux*b)*t,Y=K.y+(K.fy+K.uy*b)*t,ZZ=K.z+(K.fz+K.rz*a+K.uz*b)*t, u=(X-x0)*ux+(ZZ-z0)*uz,v=S.H-(Y-y0);
+        const t=1/z,a=(i+.5-CX)*K.ix,X=K.x+(K.fx+K.rx*a+K.ux*b)*t,Y=K.y+(K.fy+K.uy*b)*t,ZZ=K.z+(K.fz+K.rz*a+K.uz*b)*t, u=(X-x0)*ux+(ZZ-z0)*uz,v=S.H-(Y-y0);
         let l,lx,ly; if(S.v){l=floor((v-S.unit*.5)/S.adv);lx=u*iu-1;ly=(v-S.unit*.5-l*S.adv)*iu-.8}else{l=floor(u/S.adv);lx=(u-l*S.adv)*iu-(S.adv*iu-4)/2;ly=v*iu-.8} if(l<0||l>=n||l==S.skip)continue; if(S.sx)lx=(lx-2)/S.sx+2;
         const ch=S.t[l]; if(ch==' ')continue; const fp=t*K.ix*iu,d=tube(ch,lx,ly),r=max(.40,min(.9,fp*.62)); if(d>r){ if(S.dk&&!mir&&d<r+fp*S.dk){Z[p]=z;I[p]=SIGN-(S.i*SIGNW+l);O[p]=32} continue }   // against a bright sky, a dark rim
         Z[p]=z;I[p]=SIGN-(S.i*SIGNW+l);O[p]=code(ch);Q[p]=d<r*.55?1.15:.72; } }
@@ -738,15 +739,15 @@ function drawSigns(K,mir,h){
 /* atan(y/x) for x>0, good to a quarter of a degree */
 function arc(y,x){ const a=y<0?-y:y; let r; if(a<x){const t=a/x;r=t*(1.0584-.273*t)}else{const t=x/a;r=1.5708-t*(1.0584-.273*t)} return y<0?-r:r }
 const flies=[];                                // lamps that move: {x,y,z,r,g,b,I,cur,halo}
-function halos(K,h){
-  hR.fill(0,0,N);hG.fill(0,0,N);hB.fill(0,0,N); const cx=C/2,cy=R/2;
+function halos(K,h){ const TM=Term.mask,tw=(C+7)>>3;
+  hR.fill(0,0,N);hG.fill(0,0,N);hB.fill(0,0,N); const cx=CX,cy=CY;
   for(let n=0,e=lights.length+flies.length;n<e;n++){ const L=n<lights.length?lights[n]:flies[n-lights.length]; if(L.halo<=0||L.cur<.03)continue;
     const dx=L.x-K.x,dz=L.z-K.z, G=L.halo*(1.1+sqrt(L.I)*.34)*(1-dawn*.6);
     for(let m=0;m<2;m++){ const dy=(m?2*h-L.y:L.y)-K.y; if(m&&L.y<h)break;
       const D2=dx*dx+dy*dy+dz*dz; if(D2>(m?1600:5600))break; const zc=dx*K.fx+dy*K.fy+dz*K.fz; if(zc<-G)continue; const xc=dx*K.rx+dz*K.rz,yc=dx*K.ux+dy*K.uy+dz*K.uz;
       let i0=0,i1=C-1,j0=0,j1=R-1; if(zc>G*1.05){ const q=1/zc,s=G/sqrt(zc*zc-G*G)*1.12,X=xc*q,Y=-yc*q; i0=max(0,floor(cx+K.kx*(X-s*(1+abs(X)))));i1=min(C-1,floor(cx+K.kx*(X+s*(1+abs(X)))));j0=max(0,floor(cy+K.ky*(Y-s*(1+abs(Y)))));j1=min(R-1,floor(cy+K.ky*(Y+s*(1+abs(Y))))) }
       const I=L.I*L.cur*(m?.0034:.0052)*(1-dawn*.7),r=L.r*I,g=L.g*I,b=L.b*I,G2=G*G;
-      for(let j=j0;j<=j1;j++){ const v=-(j+.5-cy)*K.iy; for(let i=i0,p=j*C+i0;i<=i1;i++,p++){ if(m&&!wet[p])continue;
+      for(let j=j0;j<=j1;j++){ const v=-(j+.5-cy)*K.iy; for(let i=i0,p=j*C+i0;i<=i1;i++,p++){ if(m&&!wet[p]||!TM[(j>>3)*tw+(i>>3)])continue;
         const u=(i+.5-cx)*K.ix,n=1/sqrt(1+u*u+v*v),B=(zc+u*xc+v*yc)*n,h2=D2-B*B; if(h2>G2)continue;
         const hh=sqrt(h2+.03),t=m||zb[p]<=0?1e3:1/(zb[p]*n),w=1-h2/G2,k=(arc(t-B,hh)+arc(B,hh))/hh*w*w; hR[p]+=r*k;hG[p]+=g*k;hB[p]+=b*k; } }
     } }
@@ -775,14 +776,14 @@ function reflect(p,i,j,K){ // look down, see up
 }
 function signInk(o,q){ const k=SIGN-o,S=signs[floor(k/SIGNW)],l=k%SIGNW,w=S.on*S.b*S.la[l]*q; const c=S.c; sR=c[0]*w*2.1+.045;sG=c[1]*w*2.1+.05;sB=c[2]*w*2.1+.068; }
 function roundInk(s,q){ sR=(RR[s]*(q+.0)+RE[s]*RR[s]);sG=(RG[s]*q+RE[s]*RG[s]);sB=(RB[s]*q+RE[s]*RB[s]);sM=rSkin;sJ=0;sC=0; }
-function fogAt(i,j,iz,K){ const a=(i+.5-C/2)*K.ix,b=-(j+.5-R/2)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b; fog(sqrt(1+a*a+b*b)/iz,dx,dy,dz) }
+function fogAt(i,j,iz,K){ const a=(i+.5-CX)*K.ix,b=-(j+.5-CY)*K.iy,dx=K.fx+K.rx*a+K.ux*b,dy=K.fy+K.uy*b,dz=K.fz+K.rz*a+K.uz*b; fog(sqrt(1+a*a+b*b)/iz,dx,dy,dz) }
 function fog(d,dx,dy,dz){ const k=1-exp(-d*FOG.d); fogColor(dx,dy,dz,sqrt(dx*dx+dz*dz)); sR+=(fgR-sR)*k;sG+=(fgG-sG)*k;sB+=(fgB-sB)*k; }
 const CONTOUR=[0,40,41,BAR,94,SLASH,BACK,94,UNDER,BACK,SLASH,118,61,40,41,111];     // which neighbours are missing: left 1, right 2, top 4, bottom 8
 
 const wordAt=new Map();
 let PK=null;
 function shadeCells(K,MK){
-  const cx=C/2,cy=R/2,M=Term.mask,tw=C>>3; PK=K; wordAt.clear();
+  const cx=CX,cy=CY,M=Term.mask,tw=(C+7)>>3; PK=K; wordAt.clear();
   for(let j=0,p=0;j<R;j++){ const b=-(j+.5-cy)*K.iy;
     for(let i=0;i<C;i++,p++){
       if(!(i&7)&&!M[(j>>3)*tw+(i>>3)]){i+=7;p+=7;continue}
@@ -834,7 +835,7 @@ const FWET=u8(MF); let wetH=0;
 let nD0=0,nR0=0;
 /* everybody takes their places, once. then the scene is set from the same spot in up to ten directions. */
 function castScene(){ nD=0;nR=0; shine.length=0; flies.length=0; for(const m of movers)if(m.pre)m.pre(); for(const m of movers)m.faces&&m.faces(); nD0=nD;nR0=nR; EXPO=1.62*(1+.28*dawn) }
-function drawPane(K){
+function rasterPane(K){
   zb.fill(0,0,N);ib.fill(SKY,0,N);ov.fill(0,0,N);cv.fill(0,0,N);wet.fill(0,0,N); Term.data.fill(0,0,N*4); nD=nD0;nR=nR0;
   const see=chunks.filter(c=>inView(K,c)); for(const c of see)c.d=max(c.lo[0]-K.x,0,K.x-c.hi[0])+max(c.lo[2]-K.z,0,K.z-c.hi[2]); see.sort((a,b)=>a.d-b.d);
   for(const c of see)drawChunkFaces(c,K,false,0);
@@ -850,8 +851,8 @@ function drawPane(K){
   if(any){ mirrorOf(K,mir,h); zm.fill(0,0,N);im.fill(SKY,0,N);om.fill(0,0,N);cm.fill(0,0,N);
     for(const c of chunks)if(c.hi[1]>h+.02&&inView(mir,c))drawChunkFaces(c,mir,true,h);
     for(let f=nF;f<nF+nD0;f++)drawFace(f,mir,true); for(const m of movers)m.round&&m.round(mir,true); drawSigns(mir,true,h); }
-  halos(K,h); glare(K); steam(K); shadeCells(K,mir);
 }
+function shadePane(K){ halos(K,wetH); glare(K); steam(K); shadeCells(K,mir) }
 /* something thin that moves: returns a surface for line3 to draw with */
 const thread=(c,glow,w,x,y,z)=>dface(x,y,z,1,0,0,.1,0,1,0,.1,0,0,0,glow?GLOW:WIRE,c,0,0,w);
 function finishFaces(){ for(let f=0;f<nF;f++)FWET[f]=isWet(FM[f])?1:0 }
@@ -1176,7 +1177,7 @@ const me=body(-50.5,0,1.2,{r:.28,h:1.76,eye:1.65,speed:0,vx:0,vz:0,yaw:.04,pitch
    small things are one glyph at one place, as big as they really are. bodies are made of capsules. */
 function speck(K,mir,x,y,z,size,g,s,q){
   x-=K.x;y-=K.y;z-=K.z; const d=x*K.fx+y*K.fy+z*K.fz; if(d<.22)return;
-  const iz=1/d,px=C/2+K.kx*(x*K.rx+z*K.rz)*iz,py=R/2-K.ky*(x*K.ux+y*K.uy+z*K.uz)*iz; if(px<-9||py<-9||px>C+9||py>R+9)return;
+  const iz=1/d,px=CX+K.kx*(x*K.rx+z*K.rz)*iz,py=CY-K.ky*(x*K.ux+y*K.uy+z*K.uz)*iz; if(px<-9||py<-9||px>C+9||py>R+9)return;
   const w=min(14,size*K.kx*iz),h=min(9,size*K.ky*iz),Z=mir?zm:zb,I=mir?im:ib,Q=mir?cm:cv,O=mir?om:ov;
   const i0=w<1.5?floor(px):round(px-w/2),i1=w<1.5?i0:round(px+w/2)-1,j0=h<1.5?floor(py):round(py-h/2),j1=h<1.5?j0:round(py+h/2)-1;
   for(let j=max(0,j0);j<=j1&&j<R;j++)for(let i=max(0,i0);i<=i1&&i<C;i++){ const p=j*C+i; if(iz<=Z[p]||(mir&&(!wet[p]||iz>=zb[p])))continue; Z[p]=iz;I[p]=-2-s;O[p]=g;Q[p]=q }
@@ -1305,7 +1306,7 @@ function lightRain(K,out){ const n=floor(NR*raining),L=.05+raining*.02; for(let 
 /* steam: light, slowed down */
 const vents=[{x:2.8,y:1.35,z:13.9,r:.7,up:2.0,n:7,k:1.5,s:.1},{x:-29,y:9.9,z:-21.2,r:1.0,up:3,n:7,k:1.2,s:.3},{x:-26.1,y:9.4,z:-21.3,r:.7,up:2.4,n:5,k:1.2,s:.7},{x:-40.2,y:3.0,z:5.7,r:.7,up:2.6,n:6,k:1.3,s:.2,p:2},{x:-51.5,y:.05,z:-2.0,r:.6,up:2.6,n:6,k:1.1,s:.5},{x:-3.4,y:.05,z:2.1,r:.6,up:2.8,n:6,k:1.1,s:.9},{x:36.5,y:.05,z:2.1,r:.6,up:2.6,n:6,k:1.1,s:.4},{x:-35.4,y:.05,z:-22,r:.5,up:2.2,n:5,k:1.2,s:.6},{x:-15,y:-6,z:35.2,r:1.2,up:2.4,n:6,k:1,s:.8},{x:26,y:37.6,z:26.5,r:.9,up:2.6,n:6,k:1.2,s:.15},{x:9.4,y:.05,z:-36,r:.6,up:2.6,n:5,k:1.1,s:.35},{x:58,y:.05,z:-30,r:.6,up:2.4,n:5,k:1,s:.55}];
 function puff(K,x,y,z,rad,r,g,b){
-  x-=K.x;y-=K.y;z-=K.z; const d=x*K.fx+y*K.fy+z*K.fz; if(d<.35)return; const iz=1/d,px=C/2+K.kx*(x*K.rx+z*K.rz)*iz,py=R/2-K.ky*(x*K.ux+y*K.uy+z*K.uz)*iz,w=rad*K.kx*iz,h=rad*K.ky*iz; if(px+w<0||px-w>C||py+h<0||py-h>R)return;
+  x-=K.x;y-=K.y;z-=K.z; const d=x*K.fx+y*K.fy+z*K.fz; if(d<.35)return; const iz=1/d,px=CX+K.kx*(x*K.rx+z*K.rz)*iz,py=CY-K.ky*(x*K.ux+y*K.uy+z*K.uz)*iz,w=rad*K.kx*iz,h=rad*K.ky*iz; if(px+w<0||px-w>C||py+h<0||py-h>R)return;
   for(let j=max(0,floor(py-h)),e=min(R-1,ceil(py+h));j<=e;j++)for(let i=max(0,floor(px-w)),q=min(C-1,ceil(px+w));i<=q;i++){ const u=(i+.5-px)/w,v=(j+.5-py)/h,s=u*u+v*v; if(s>=1)continue; const p=j*C+i,t=zb[p]>0?1/zb[p]:1e3,k=(1-s)*(1-s)*sat((t-d)/rad+.6)*(.45+1.1*noise(u*2.6+x,v*2.6+T*.9+z,6)); hR[p]+=r*k;hG[p]+=g*k;hB[p]+=b*k }
 }
 function steam(K){ for(const v of vents){ if(hypot(v.x-K.x,v.z-K.z)>42||abs(v.y-K.y)>14)continue; const on=v.p?power[v.p]:1; if(on<.05)continue; for(let i=0;i<v.n;i++){ const t=frac(T*.17+i/v.n+v.s),w=sin(T*.6+i*2.1+v.s*9)*.45*t,X=v.x+w+t*.35,Y=v.y+t*v.up,Z=v.z+cos(T*.5+i*1.7)*.35*t,a=sin(PI*min(1,t*1.15))*.30*v.k*on; airAt(X,Y+.4,Z); puff(K,X,Y,Z,v.r*(.45+t*1.1),(aR*1.5+.012)*a,(aG*1.5+.013)*a,(aB*1.5+.02)*a) } } }
@@ -1429,7 +1430,7 @@ function paintCab(S,k,t){ wipe(S,.01,.01,.03); const W=S.w,H=S.h; if(k==0){ for(
 /* the cabinet at the back. you are the tilde. you are what you read */
 const cab={on:false,s:[],d:[1,0],q:[],food:[0,0],n:0,t:0,best:0,dead:0,flash:0};
 function cabStart(){ Object.assign(cab,{on:true,s:[[7,6],[6,6],[5,6]],d:[1,0],q:[],n:0,t:0,dead:0,flash:0}); cabFood() }
-function cabFood(){ for(let i=0;i<99;i++){ const f=[1+floor(Math.random()*16),1+floor(Math.random()*10)]; if(!cab.s.some(p=>p[0]==f[0]&&p[1]==f[1])){cab.food=f;return} } }
+function cabFood(){ for(let i=0;i<99;i++){ const f=[1+floor(rnd()*16),1+floor(rnd()*10)]; if(!cab.s.some(p=>p[0]==f[0]&&p[1]==f[1])){cab.food=f;return} } }
 function cabTurn(x,y){ const l=cab.q[cab.q.length-1]||cab.d; if((x||y)&&x!=-l[0]&&cab.q.length<3&&(x!=l[0]||y!=l[1]))cab.q.push([x,y]) }
 function cabStep(dt){ const c=cab; if(!c.on)return; c.flash=max(0,c.flash-dt); if(c.dead){ c.dead+=dt; if(c.dead>1.6)cabStart(); return } c.t+=dt; const sp=max(.075,.17-c.n*.004); if(c.t<sp)return; c.t-=sp;
   if(c.q.length)c.d=c.q.shift(); const h=[(c.s[0][0]+c.d[0]+18)%18,(c.s[0][1]+c.d[1]+12)%12]; if(c.s.some((p,i)=>i<c.s.length-1&&p[0]==h[0]&&p[1]==h[1])){ c.dead=.01; Snd.tone(300,.5,{type:'square',to:60,vol:.05}); return }
@@ -1582,7 +1583,7 @@ function look(p,i,j,W,d,g){
   const o=ib[p],neon=o<=SIGN,alive=o<=-2&&!neon;
   if(MODE==1){ if(neon||g==32)return; const w=WORDS[W]||'',n=w.length+1; if(!W||!w){ if(o==SKY)return; sC=0;return }
     let A=wordAt.get(o>=0?o:-W-9e6); if(A===undefined){ let a=0,b=0; if(o>=0){ const f=o,x=FOX[f]+(FUX[f]*FW[f]+FVX[f]*FH[f])/2-PK.x,y=FOY[f]+(FUY[f]*FW[f]+FVY[f]*FH[f])/2-PK.y,z=FOZ[f]+(FUZ[f]*FW[f]+FVZ[f]*FH[f])/2-PK.z,e=x*PK.fx+y*PK.fy+z*PK.fz; if(e>.5){a=round(PK.kx*(x*PK.rx+z*PK.rz)/e);b=round(-PK.ky*(x*PK.ux+y*PK.uy+z*PK.uz)/e)} else a=0 } else {a=i;b=j} A=((a%4096)+4096)*8192+(b%4096)+4096; wordAt.set(o>=0?o:-W-9e6,A) }
-    const a=floor(A/8192),b=A%8192, q=(((o>=0?i-(C>>1)-a:i-a)+(j-(R>>1)-b)*5)%n+n)%n; if(q==n-1){sC=32;return} sC=code(w[q]); const m=max(sR,sG,sB),k=(m*1.15+.05)/(m+.004); sR*=k;sG*=k;sB*=k }
+    const a=floor(A/8192),b=A%8192, q=(((o>=0?i-(CX|0)-a:i-a)+(j-(CY|0)-b)*5)%n+n)%n; if(q==n-1){sC=32;return} sC=code(w[q]); const m=max(sR,sG,sB),k=(m*1.15+.05)/(m+.004); sR*=k;sG*=k;sB*=k }
   else if(MODE==2){ if(neon)return; const e=g&&g!=32||alive&&sC, v=e?1.15*exp(-d*.022)+.08:0; if(!e){sR*=.05;sG*=.07;sB*=.10;sC=0;return} const m=max(sR,sG,sB)+.02; sR=v*(.22+.5*sR/m);sG=v*(.55+.5*sG/m);sB=v*(.75+.5*sB/m) }
   else if(MODE==3){ const v=pow(lum()*1.6,.85); sR=v*1.5;sG=v*.82;sB=v*.10 }
   else if(MODE==4){ const v=1-exp(-pow(lum(),.62)*2.1); if(alive){sR=v*1.6+.25;sG=v*1.35+.2;sB=v*.7} else {sR=v*.42;sG=v*.80;sB=v*.62} }
@@ -1638,9 +1639,15 @@ box(-27.5,0,-35.75,-27.05,.18,-35.3,METAL,{c:[.6,.65,.7],w:'a cup of rain',solid
 /* ---------- the panes ----------------------------------------------------------------------------------------
    around your head stands an eight-sided room of glass, with a floor and a ceiling. it moves with you but it never
    turns: turn your head and every character stays exactly where it was. sides are 45 degrees wide. */
-const SIZES=[[56,80,96,64],[64,96,112,72],[72,104,128,80],[80,120,144,88],[88,128,160,96],[96,144,176,104],[112,168,208,120]]; // side columns, rows; cap columns, rows
-const PANES=10, T8=tan(PI/8), paneCam=[...Array(PANES)].map(()=>({}));
+const SIZES=[[64,96,112,72],[80,112,144,88],[96,144,176,104],[112,160,208,120],[128,192,208,120]]; // side columns, rows; cap columns, rows
+/* how good can it look? type size, and how near `far` is, in metres. settled in the first moments, then left alone */
+const LEVELS=[[0,0],[0,14],[1,12],[2,11],[3,10],[4,10]];
+/* what is far away is set in smaller type: every block of 16 x 16 characters can become 24 x 24 */
+const FINE=1.5, PANES=10, T8=tan(PI/8), paneCam=[...Array(PANES)].map(()=>({})), fineCam=[...Array(8)].map(()=>({}));
+/* a grid of c x r characters that shows only a part of its pane: w x h of them, starting at x, y */
+function openWindow(K,c,r,x,y,w,h){ setGrid(w,h); CX=c/2-x;CY=r/2-y; K.tl=CX/K.kx;K.tr=(w-CX)/K.kx;K.tu=CY/K.ky;K.td=(h-CY)/K.ky; return K }
 function aimPane(n,x,y,z,size){ const s=SIZES[size]; if(n<8){ setGrid(s[0],s[1]); ASP=C/T8/R; return aim(paneCam[n],x,y,z,n*PI/4,0,PI/4) } setGrid(s[2],s[3]); ASP=C/R; return aim(paneCam[n],x,y,z,0,n==8?PI/2:-PI/2,PI/2) }
+function aimFine(n,x,y,z,size){ const s=SIZES[size]; setGrid(s[0]*FINE,s[1]*FINE); ASP=C/T8/R; return aim(fineCam[n],x,y,z,n*PI/4,0,PI/4) }
 /* ---------- you ---------- */
 const keys={}; let playing=false,started=false,hudDirty=1,hudFlash=-1,hear=0,act=null;
 let noteMsg={t:'',s:0,k:0},capMsg={n:'',s:'',k:0};
@@ -1655,19 +1662,20 @@ function bigWord(w){ const rows=[]; for(let j=0;j<9;j++){ let l=''; for(const ch
 </script>
 <script id="typesetter" type="text/plain">
 /* =====================================================================================================
-   the typesetter. it lives in a worker, so the headset never waits for it. it runs the whole night (people, letters,
-   lamps, story) and sets the panes you can see, as fast as it can. everything it says goes through postMessage.
+   the typesetters. they live in workers, so the headset never waits for them. each one runs the same night (people,
+   letters, lamps, story: the same steps with the same dice, so they always agree) and they share out the panes you can
+   see. the first one leads: it hands out the work, and it is the only one that speaks.
    ===================================================================================================== */
-let P=null, fresh=false, busy=false, sizeWant=-1, size=4, lastT=0, tick=0, avgMs=30, over=0, under=0, ceilSize=SIZES.length-1, back=0;
-const queue=[], pool=[], rainRGB=u8(NR*3), glow=[];
+let P=null, fresh=false, busy=false, up=false, lead=true, level=3, fixed=-1, lastT=0, tick=0, avgMs=30, born=0, over=0, under=0, topLevel=LEVELS.length-1, size=2, farAt=11, mates=[], waiting_=0;
+const queue=[], pool=[], rainRGB=u8(NR*3);
+const say_=(m,t)=>{ if(lead)postMessage(m,t||[]) };
 /* the sound of things is decided here and played on the page */
-Object.assign(Snd,{c:{},start(){},mute(){},tone(...a){ const o=a[2]; if(o&&o.vol<=.0008)return; postMessage({k:'snd',f:'tone',a}) },hiss(...a){ const o=a[1]; if(o&&o.vol<=.0008)return; postMessage({k:'snd',f:'hiss',a}) },sunrise(){ postMessage({k:'snd',f:'sunrise',a:[]}) },set(p,q,v,k){ postMessage({k:'snd',f:'set',a:[p,q,v,k]}) }});
+Object.assign(Snd,{c:{},start(){},mute(){},tone(...a){ const o=a[2]; if(o&&o.vol<=.0008)return; say_({k:'snd',f:'tone',a}) },hiss(...a){ const o=a[1]; if(o&&o.vol<=.0008)return; say_({k:'snd',f:'hiss',a}) },sunrise(){ say_({k:'snd',f:'sunrise',a:[]}) },set(p,q,v,k){ say_({k:'snd',f:'set',a:[p,q,v,k]}) }});
 const liftWord=word('the ascender'), HOLD=[];
 const handlers={
   begin(){ if(started)return; started=true;playing=true; caption('baseline street','everything rests on it'); place='baseline street'; later(6,()=>aside(['5:53 a.m.','it has been 5:53 for eleven years.'])); later(18,()=>{ if(!home&&L_S.st=='lost'&&!L_S.busy)aside('something on the bench across from the clinic is trying to get your attention.') }) },
   touch(){ if(cab.on)leaveCab(); else touch() }, eyes(){changeEyes()}, think(l){think(l)}, aside(l){aside(l)}, turn(x,y){cabTurn(x,y)}, leave(){leaveCab()},
   sky(){ if(fin.free){ fin.want=fin.want?0:1; note(fin.want?'morning.':'the shutter comes down. you can always open it again.'); if(fin.want)Snd.tune(.09,1) } },
-  size(n){ sizeWant=n; if(n>=0)size=n; else {ceilSize=SIZES.length-1;over=under=0} },
 };
 const leaveCab=()=>{ if(!cab.on)return; cab.on=false; note(cab.best?`you read ${cab.best} letters. best so far.`:'') };
 /* what are you pointing at, or else looking at? */
@@ -1685,55 +1693,81 @@ function listen(dt){ hear+=((playing&&!cab.on&&keys.KeyQ?1:0)-hear)*min(1,dt*7);
 function sim(dt){
   T+=dt; electricity(dt); shutters(dt); liftStep(dt); trainStep(dt); for(const p of folk)if(!p.gone)stroll(p,dt); catStep(dt); catMind(dt); birdStep(dt); cabStep(dt); storyStep(dt); paintScreens(dt);
 }
-function tell(ears){
+function tell(ears){ if(!lead)return;
   const word7=have.map((h,i)=>h==2?(hudFlash>=0&&hudFlash<7?(i==hudFlash?3:i>hudFlash?4:2):2):h);
   const B=barks.map(b=>{ const p=b.P; return [p.x,p.y+(p.h&&!p.k?p.h:(p.um&&p.open>.5?2.35:1.95)*(p.k||1)),p.z,b.text] });
   const F=f32(folk.length*4); folk.forEach((p,i)=>{F[i*4]=p.x;F[i*4+1]=p.y;F[i*4+2]=p.z;F[i*4+3]=p.gone?1:0});
   let A=null; if(act&&!answering()&&playing){ const p=act.at(); A=[...p,act.label()] }
   const n=lightRain(cam,rainRGB);
-  postMessage({k:'state',tick,T,talk:talk.on&&started?{w:talk.who,l:talk.lines[talk.i],n:ceil(talk.n),m:!!answering()}:null,note:noteMsg,cap:capMsg,word:word7,colors:HUES,clock:quest.clock.t.join(''),place,barks:B,act:A,
-    gates:Object.values(gates).map(g=>[g.y0,g.on?1:0]),lift:[lift.y,lift.v,lift.want],folk:F,held:letters.filter(L=>L.st=='held').map(L=>[L.ch,L.S.c,L.slot||0]),ears,hear,cab:cab.on,home,free:fin.free,want:fin.want,mode:MODE,raining,nrain:n,rain:rainRGB.slice(0,n*3),dawn,ms:avgMs,size});
-  if(hudFlash>=7)hudFlash=-1; for(let i=barks.length-1;i>=0;i--)if((barks[i].t-=P.dt)<0)barks.splice(i,1);
+  say_({k:'state',tick,T,talk:talk.on&&started?{w:talk.who,l:talk.lines[talk.i],n:ceil(talk.n),m:!!answering()}:null,note:noteMsg,cap:capMsg,word:word7,colors:HUES,clock:quest.clock.t.join(''),place,barks:B,act:A,
+    gates:Object.values(gates).map(g=>[g.y0,g.on?1:0]),lift:[lift.y,lift.v,lift.want],folk:F,held:letters.filter(L=>L.st=='held').map(L=>[L.ch,L.S.c,L.slot||0]),ears,hear,cab:cab.on,home,free:fin.free,want:fin.want,mode:MODE,raining,nrain:n,rain:rainRGB.slice(0,n*3),dawn,ms:avgMs,size,level,crew:mates.length+1});
 }
 const HUES=ORDER.map(n=>quest[n].sign.c);
 /* which tiles of a pane could be in view before the next one is ready? */
-const masks=[...Array(PANES)].map(()=>u8(26*21)), seenAt=[...Array(PANES)].map(()=>[1e9,0,0]);
+const masks=[...Array(PANES)].map(()=>u8(26*24)), seenAt=[...Array(PANES)].map(()=>[1e9,0,0]);
 function maskPane(n,K,all){ const M=masks[n],tw=C>>3,th=R>>3,V=P.view; let c=0,near=9;
   for(let b=0;b<th;b++)for(let a=0;a<tw;a++){ const x=(a*8+4-C/2)*K.ix,y=-(b*8+4-R/2)*K.iy, dx=K.fx+K.rx*x+K.ux*y,dy=K.fy+K.uy*y,dz=K.fz+K.rz*x+K.uz*y; let on=all?1:0;
     if(!on){ const l=1/hypot(dx,dy,dz),f=(dx*V[0]+dy*V[1]+dz*V[2])*l,r=(dx*V[3]+dy*V[4]+dz*V[5])*l,u=(dx*V[6]+dy*V[7]+dz*V[8])*l; if(f>.05){ const h=abs(atan2(r,f)),v=abs(atan2(u,f)); on=h<V[9]&&v<V[10]?1:0; if(on)near=min(near,h+v) } }
     if(on&&n>7){ const X=abs(dx),Z=abs(dz),m=4*K.ix*1.5; if(max(X,Z,(X+Z)*.7072)>1+m)on=0 }                      // the caps are octagons
     M[b*tw+a]=on; c+=on }
   M.n=c; M.near=near; return c }
-function setPane(n){ const K=paneCam[n]; Term.mask=masks[n]; drawPane(K); Term.leak();
-  let buf=pool.pop(); if(!buf||buf.byteLength!=N*16)buf=new ArrayBuffer(N*16); const O=new Uint32Array(buf),Z=new Float32Array(buf),D=Term.data,G=Term.gu,gw=Term.gw,M=Term.mask,tw=C>>3;
-  for(let j=0,p=0;j<R;j++)for(let i=0;i<C;i++,p++){ if(!(i&7)&&!M[(j>>3)*tw+(i>>3)]){i+=7;p+=7;continue}
-    const o=p*4,f=ib[p],q=(j*gw+(i>>1))*3,s=i&1&&i<C-2?q+3:q, ride=f>=0&&FK[f]==liftWord&&FOX[f]>7&&FOY[f]<39?1:0;
-    O[o]=D[o]|D[o+1]<<8|D[o+2]<<16|D[o+3]<<24; O[o+1]=(G[q]+G[s]>>1)|(G[q+1]+G[s+1]>>1)<<8|(G[q+2]+G[s+2]>>1)<<16|ride<<24; Z[o+2]=zb[p]; O[o+3]=f }
-  seenAt[n]=[K.x,K.y,K.z]; postMessage({k:'pane',n,C,R,tick,buf,mask:M.slice(0,tw*(R>>3)),o:[K.x,K.y,K.z],lift:lift.y,sum:[size]},[buf]) }
-function run(){
-  busy=true; fresh=false; const t0=performance.now(), dt=lastT?min(.12,(t0-lastT)/1000):.016; lastT=t0; P.dt=dt; tick++;
-  Object.assign(me,P.me); Object.assign(hand,P.hand); keys.KeyQ=P.hear; playing=P.playing&&started;
+const far=[...Array(8)].map(()=>u8(64)), MM=u8(26*24), FM_=u8(24*36), cost=f32(PANES).fill(8);                    // which blocks of a pane are set small
+const getBuf=n=>{ let s=1<<17; while(s<n)s*=2; const i=pool.findIndex(b=>b.byteLength==s); return i<0?new ArrayBuffer(s):pool.splice(i,1)[0] };      // a few sizes only, used again and again
+/* cells, packed for the page: character and colour, leaked light, 1/depth, surface */
+function pack(M,tw){ const buf=getBuf(N*16),O=new Uint32Array(buf),Z=new Float32Array(buf),D=Term.data;
+  for(let j=0,p=0;j<R;j++)for(let i=0;i<C;i++,p++){ const o=p*4,f=ib[p]; Z[o+2]=zb[p];O[o+3]=f; if(M[(j>>3)*tw+(i>>3)]!=1){O[o]=0;O[o+1]=0;continue}
+    O[o]=D[o]|D[o+1]<<8|D[o+2]<<16|D[o+3]<<24; O[o+1]=(f>=0&&FK[f]==liftWord&&FOX[f]>7&&FOY[f]<39?1:0)<<24 }
+  return buf }
+function lightUp(buf,c,r,x,y,q){ const O=new Uint32Array(buf),G=Term.gu,gw=Term.gw,gr=Term.gr; for(let j=0,o=1;j<r;j++){ const v=min(gr-1,(j+y+.5)/q|0)*gw; for(let i=0;i<c;i++,o+=4){ const u=((i+x+.5)/q-.5)/2,a=min(gw-1,max(0,u|0)),b=min(gw-1,a+(u-a>.25?1:0)),s=(v+a)*3,t=(v+b)*3; O[o]|=(G[s]+G[t]>>1)|(G[s+1]+G[t+1]>>1)<<8|(G[s+2]+G[t+2]>>1)<<16 } } }
+/* set one pane. everything is measured in large type first; blocks that turn out to be far away are then set again, smaller */
+function setPane(n,all){
+  const t0=performance.now(), K=aimPane(n,cam.x,cam.y,cam.z,size), M=masks[n], tw=C>>3,th=R>>3, c0=C,r0=R; maskPane(n,K,all); rasterPane(K);
+  let x0=99,y0=99,x1=-1,y1=-1; const bw=tw>>1; if(n<8){ const B=far[n],Zf=1/farAt;
+    for(let b=0;b<th>>1;b++)for(let a=0;a<bw;a++){ const q=b*bw+a,t=b*2*tw+a*2; let on=farAt&&!all&&(M[t]||M[t+1]||M[t+tw]||M[t+tw+1]);
+      if(on){ let c=0; for(let j=1;j<16;j+=2)for(let i=(j>>1)&1;i<16;i+=2){ const p=(b*16+j)*C+a*16+i; if(ib[p]!=SKY&&zb[p]<Zf)c++ } on=c>(B[q]?14:26) }                         // of 64; it takes more to change than to stay
+      B[q]=on?1:0; if(on){ M[t]=M[t+1]=M[t+tw]=M[t+tw+1]=2; x0=min(x0,a);x1=max(x1,a);y0=min(y0,b);y1=max(y1,b) } } }
+  for(let i=0;i<tw*th;i++)MM[i]=M[i]==1?1:0; Term.mask=MM; Term.air(C,R); shadePane(K); Term.gather(0,0,1); const a={C,R,mask:M.slice(0,tw*th),buf:pack(M,tw)}; let f=null;
+  if(x1>=0){ const F=aimFine(n,cam.x,cam.y,cam.z,size),fc=C,fr=R, wx=x0*24,wy=y0*24,ww=(x1-x0+1)*24,wh=(y1-y0+1)*24,fw=ww>>3; openWindow(F,fc,fr,wx,wy,ww,wh);
+    for(let j=0;j<wh>>3;j++)for(let i=0;i<fw;i++)FM_[j*fw+i]=far[n][(y0+(j/3|0))*bw+x0+(i/3|0)]; Term.mask=FM_; rasterPane(F); shadePane(F); Term.gather(wx,wy,FINE);
+    f={C:fc,R:fr,x:wx,y:wy,w:ww,h:wh,mask:FM_.slice(0,fw*(wh>>3)),buf:pack(FM_,fw)} }
+  Term.leak(); lightUp(a.buf,c0,r0,0,0,1); if(f)lightUp(f.buf,f.w,f.h,f.x,f.y,FINE);
+  seenAt[n]=[cam.x,cam.y,cam.z]; const ms=performance.now()-t0; postMessage({k:'pane',n,tick:P.tick,a,f,o:[cam.x,cam.y,cam.z],lift:lift.y},f?[a.buf,f.buf]:[a.buf]); return ms }
+/* one step of the night, the same for everybody */
+function step_(){
+  Object.assign(me,P.me); Object.assign(hand,P.hand); keys.KeyQ=P.hear; playing=P.playing&&started; size=P.size; farAt=P.far; glareV=P.glare; for(const [n,b] of P.blocks)far[n].set(b);
   aim(cam,P.head[0],P.head[1],P.head[2],atan2(P.view[2],P.view[0]),Math.asin(clamp(P.view[1],-1,1)),1.5); cam.tx=cam.ty=2.4;
-  const n=ceil(dt/.05); for(let i=0;i<n;i++)sim(dt/n);
-  for(const q of queue.splice(0)){ handlers[q[0]](...q.slice(1)) }
-  regard(); if(started&&playing)whereAmI(); tell(listen(dt)); Snd.world(dt);
-  castScene(); const order=[]; let rest=-1,far=.35;
-  for(let i=0;i<PANES;i++){ const K=aimPane(i,cam.x,cam.y,cam.z,size); if(maskPane(i,K,false))order.push(i); else { const s=seenAt[i],d=hypot(s[0]-cam.x,s[1]-cam.y,s[2]-cam.z)-(i>7?.6:0); if(d>far){far=d;rest=i} } }
-  order.sort((a,b)=>masks[a].near-masks[b].near); for(const i of order){ aimPane(i,cam.x,cam.y,cam.z,size); setPane(i) }
-  if(rest>=0&&avgMs<48){ maskPane(rest,aimPane(rest,cam.x,cam.y,cam.z,size),true); setPane(rest) }     // and one that is behind you, in case you turn round
-  const ms=performance.now()-t0; avgMs+=(ms-avgMs)*.06; postMessage({k:'done',tick});
-  if(sizeWant<0&&started){ over=avgMs>56?over+1:0; under=avgMs<24?under+1:0; if(over>30&&size>0){size--;ceilSize=size;over=0;avgMs=40} else if(under>90&&size<ceilSize){size++;under=0;avgMs=34} }
-  setTimeout(()=>{ busy=false; if(fresh)run() },max(0,24-ms));                                                 // forty times a second is plenty
+  const n=ceil(P.dt/.05); for(let i=0;i<n;i++)sim(P.dt/n); for(const q of P.q)handlers[q[0]](...q.slice(1));
+  regard(); if(started&&playing)whereAmI(); tell(listen(P.dt)); Snd.world(P.dt); if(hudFlash>=7)hudFlash=-1; for(let i=barks.length-1;i>=0;i--)if((barks[i].t-=P.dt)<0)barks.splice(i,1);
 }
+function work_(jobs){ const g=glareV, done=[]; castScene(); for(const [n,all] of jobs)done.push([n,setPane(n,all),n<8?far[n].slice():null]); return {done,glare:glareV!=g?glareV:null} }
+let blocks=[], glare_=0, t00=0, strikes=0;
+/* a helper that does not answer for seconds is let go, and the others share its work */
+setInterval(()=>{ if(waiting_>0&&busy&&performance.now()-t00>2500){ if(++strikes>1){ mates.length=0;waiting_=1;finish({done:[],glare:null},tick);strikes=0 } } else strikes=0 },1000);
+function run(){
+  busy=true; fresh=false; const t0=t00=performance.now(), dt=lastT?min(.12,(t0-lastT)/1000):.016; lastT=t0; tick++; if(fixed>=0)level=fixed;
+  const pose=P; Object.assign(pose,{dt,tick,q:queue.splice(0),size:LEVELS[level][0],far:LEVELS[level][1],glare:glare_,blocks}); size=pose.size; blocks=[];
+  /* who sets what: the panes in front first, and always to whoever has least to do */
+  const H=pose.head, todo_=[]; let rest=-1,away=.35; for(let i=0;i<PANES;i++){ const K=aimPane(i,...H,size); if(maskPane(i,K,false))todo_.push([i,false,masks[i].near]); else { const s=seenAt[i],d=hypot(s[0]-H[0],s[1]-H[1],s[2]-H[2])-(i>7?.6:0); if(d>away){away=d;rest=i} } }
+  todo_.sort((a,b)=>cost[b[0]]-cost[a[0]]); if(rest>=0&&avgMs<48)todo_.push([rest,true,9]); const crew=[0,...mates].map(()=>({t:0,j:[]})); for(const j of todo_){ const c=crew.reduce((a,b)=>b.t<a.t?b:a); c.t+=cost[j[0]]; c.j.push(j) } for(const c of crew)c.j.sort((a,b)=>a[2]-b[2]);
+  for(const j of todo_)seenAt[j[0]]=[...H]; waiting_=mates.length+1; mates.forEach((m,i)=>m.postMessage({P:pose,jobs:crew[i+1].j})); step_(); finish(work_(crew[0].j),tick);
+}
+function finish(r,t){ if(t!=tick)return; for(const [n,ms,b] of r.done){ cost[n]+=(ms-cost[n])*.3; if(b)blocks.push([n,b]) } if(r.glare!==null)glare_=r.glare; if(--waiting_>0)return;
+  const now=performance.now(), ms=now-t00; avgMs+=(ms-avgMs)*.08; postMessage({k:'done',tick});
+  /* settle: for the first seconds the type may grow or shrink. after that it only ever gives way when it has to */
+  if(fixed<0&&started&&P.playing){ if(!born)born=now; const young=now-born<12000; over=avgMs>(young?46:62)?over+1:0; under=young&&avgMs<25?under+1:0; const was_=level; if(over>(young?16:70)&&level>0){level--;topLevel=level} else if(under>22&&level<topLevel)level++; if(level!=was_){over=under=0;avgMs=36;postMessage({k:'level',level})} }
+  setTimeout(()=>{ busy=false; if(fresh)run() },max(0,27-ms)) }
 onmessage=e=>{ const m=e.data;
-  if(m.k=='type'){ INK.set(m.INK); m.RAMP.forEach((r,i)=>RAMP[i]=r); boot() }
+  if(m.k=='type'){ INK.set(m.INK); m.RAMP.forEach((r,i)=>RAMP[i]=r); lead=m.lead; if(m.level>=0)level=min(m.level,LEVELS.length-1);
+    if(lead)mates=m.ports; else { const p=m.ports[0]; p.onmessage=e=>{ P=e.data.P; step_(); p.postMessage({r:work_(e.data.jobs),t:P.tick}) } } mates.forEach(p=>p.onmessage=e=>finish(e.data.r,e.data.t)); boot() }
   else if(m.k=='pose'){ P=m; if(m.q)queue.push(...m.q); fresh=true; if(!busy&&up)run() }
-  else if(m.k=='buf'){ if(pool.length<14)pool.push(m.buf) } };
-let up=false;
+  else if(m.k=='go'){ up=true; if(fresh&&!busy)run() }
+  else if(m.k=='fix')fixed=m.level;
+  else if(m.k=='slow'){ if(fixed<0&&level>0){ level--;topLevel=level;over=under=0;postMessage({k:'level',level}) } }
+  else if(m.k=='buf'){ for(const b of m.b){ if(pool.length>23)pool.shift(); pool.push(b) } } };
 function boot(){
   const work=(function*(){ yield [.02,'cutting type']; typeset(); finishFaces(); yield [.10,'paving']; roofing(); survey(-50.5,0,1.2); survey(14,36,20); for(const p of bake())yield [.12+.88*p,'hanging the lights'] })();
-  let said=0; for(let w;!(w=work.next()).done;)if(performance.now()-said>60){said=performance.now();postMessage({k:'load',p:w.value[0],t:w.value[1]})}
-  up=true; postMessage({k:'ready'}); if(fresh)run();
+  let said=0; for(let w;!(w=work.next()).done;)if(lead&&performance.now()-said>60){said=performance.now();postMessage({k:'load',p:w.value[0],t:w.value[1]})}
+  postMessage({k:'ready'});
 }
 
 </script>
@@ -1741,7 +1775,7 @@ function boot(){
 /* =====================================================================================================
    the page: glass, hands, ears. it draws what the typesetter last said, from wherever your eyes are now.
    ===================================================================================================== */
-const opt=Object.assign({smooth:false,vig:true,seat:false,swap:false,size:-1},(()=>{try{return JSON.parse(localStorage.getItem('lowercase-vr'))||{}}catch(e){return{}}})());
+const opt=Object.assign({smooth:false,vig:true,seat:false,swap:false,level:-1,start:-1},(()=>{try{return JSON.parse(localStorage.getItem('lowercase-vr'))||{}}catch(e){return{}}})());
 const saveOpt=()=>{ try{localStorage.setItem('lowercase-vr',JSON.stringify(opt))}catch(e){} for(const k of ['smooth','vig','seat','swap'])$('o_'+k).checked=opt[k] };
 for(const k of ['smooth','vig','seat','swap'])$('o_'+k).addEventListener('change',e=>{opt[k]=e.target.checked;saveOpt()}); saveOpt();
 $('logo').textContent=bigWord('lowercase'); const say_=t=>{$('msg').textContent=t};
@@ -1765,8 +1799,8 @@ const mask=cutType();
 const canvas=$('scr'), gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true,xrCompatible:true,powerPreference:'high-performance'});
 const build=(v,f)=>{ const p=gl.createProgram(); for(const [t,s] of [[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){ const o=gl.createShader(t); gl.shaderSource(o,'#version 300 es\nprecision highp float; precision highp int; precision highp sampler2DArray; precision highp usampler2DArray;\n'+s); gl.compileShader(o); if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)&&!gl.isContextLost())throw Error(gl.getShaderInfoLog(o)); gl.attachShader(p,o) }
   gl.linkProgram(p); if(!gl.getProgramParameter(p,gl.LINK_STATUS)&&!gl.isContextLost())throw Error(gl.getProgramInfoLog(p)); const u={}; for(let i=0,n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i<n;i++){ const k=gl.getActiveUniform(p,i).name.replace('[0]',''); u[k]=gl.getUniformLocation(p,k) } return {p,u} };
-const TW=208,TH=168, MAXTILE=PANES*26*21, MAXINK=7000, IS=14;
-let G=null; const pane=[...Array(PANES)].map(()=>({C:0,R:0,tw:0,th:0,tk:new Int32Array(26*21).fill(-99),o:f32(26*21*4)}));
+const TW=208,TH=192,FW_=192,FH_=288, MAXTILE=PANES*26*24+8*24*36, MAXINK=7000, IS=14;
+let G=null; const sheet=(n,t)=>[...Array(n)].map(()=>({C:0,R:0,tw:0,th:0,tk:new Int32Array(t).fill(-99),o:f32(t*4)})), pane=sheet(PANES,26*24), fine=sheet(8,24*36);     // large type, and small type for what is far away
 const tileData=f32(MAXTILE*7), inkData=f32(MAXINK*IS);
 function makeGlass(){
   /* a cell: its character, at the depth it was typeset. it leans with the surface it belongs to; and where something nearer hides
@@ -1802,7 +1836,7 @@ function makeGlass(){
   /* blink, and the frame that closes in while the stick moves you */
   const veil=build(`uniform vec4 p; out vec2 t; void main(){ vec2 q=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.); t=(q+p.zw)/p.xy; gl_Position=vec4(q,0.,1.); }`,`uniform vec2 k; in vec2 t; out vec4 o; void main(){ o=vec4(0.,0.,0.,max(k.y,k.x*smoothstep(.50,.92,length(t)))); }`);
   const tex=(i,t)=>{ const x=gl.createTexture(); gl.activeTexture(gl.TEXTURE0+i); gl.bindTexture(gl.TEXTURE_2D_ARRAY,x); return x };
-  tex(0); gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA32UI,TW,TH,PANES); for(const [k,v] of [['MIN_FILTER','NEAREST'],['MAG_FILTER','NEAREST'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl['TEXTURE_'+k],gl[v]);
+  for(const [i,w,h,n] of [[2,FW_,FH_,8],[0,TW,TH,PANES]]){ tex(i); gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA32UI,w,h,n); for(const [k,v] of [['MIN_FILTER','NEAREST'],['MAG_FILTER','NEAREST'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl['TEXTURE_'+k],gl[v]) }
   tex(1); gl.pixelStorei(gl.UNPACK_ALIGNMENT,1); gl.texStorage3D(gl.TEXTURE_2D_ARRAY,5,gl.R8,TYW,TYH,95); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,TYW,TYH,95,gl.RED,gl.UNSIGNED_BYTE,mask); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); for(const [k,v] of [['MIN_FILTER','LINEAR_MIPMAP_LINEAR'],['MAG_FILTER','LINEAR'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl['TEXTURE_'+k],gl[v]);
   const va=gl.createVertexArray(), tb=gl.createBuffer(); gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER,tb); gl.bufferData(gl.ARRAY_BUFFER,tileData.byteLength,gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,28,0);gl.vertexAttribDivisor(0,1);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,28,16);gl.vertexAttribDivisor(1,1);
@@ -1811,17 +1845,24 @@ function makeGlass(){
   [[0,4,0],[1,3,16],[2,3,28],[3,4,40]].forEach(([l,n,o])=>{ gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,IS*4,o);gl.vertexAttribDivisor(l,1) }); const vc=gl.createVertexArray(); gl.bindVertexArray(null);
   gl.useProgram(cells.p); gl.uniform1i(cells.u.cells,0); gl.uniform1i(cells.u.type,1); const Fv=[],Rv=[],Uv=[]; for(let i=0;i<PANES;i++){ const K=aimPane_(i); Fv.push(K.fx,K.fy,K.fz);Rv.push(K.rx,K.ry,K.rz);Uv.push(K.ux,K.uy,K.uz) } gl.uniform3fv(cells.u.F,Fv);gl.uniform3fv(cells.u.Q,Rv);gl.uniform3fv(cells.u.U,Uv);
   gl.useProgram(loose.p); gl.uniform1i(loose.u.type,1);
-  for(const p of pane){p.tk.fill(-99);p.C=0}
+  for(const p of [...pane,...fine]){p.tk.fill(-99);p.C=0}
   G={cells,loose,veil,va,tb,vb,ib:ib_,vc};
 }
 /* the same directions as aimPane, without touching any buffers */
-const aimPane_=n=>{ C=R=2;ASP=1; return aim({},0,0,0,n<8?n*PI/4:0,n<8?0:n==8?PI/2:-PI/2,PI/2) };
-function hangPane(m){ // new cells from the typesetter: only the tiles that were set
-  const p=pane[m.n], tw=m.C>>3,th=m.R>>3; if(p.C!=m.C||p.R!=m.R){ p.C=m.C;p.R=m.R;p.tw=tw;p.th=th;p.tk.fill(-99) }
-  const D=new Uint32Array(m.buf); gl.activeTexture(gl.TEXTURE0); gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); gl.pixelStorei(gl.UNPACK_ROW_LENGTH,m.C);
-  for(let b=0;b<th;b++)for(let a=0;a<tw;a++){ if(!m.mask[b*tw+a])continue; const a0=a; while(a<tw&&m.mask[b*tw+a]){ const q=b*tw+a; p.tk[q]=m.tick; p.o.set(m.o,q*4); p.o[q*4+3]=m.lift; a++ }
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,a0*8,b*8,m.n,(a-a0)*8,8,1,gl.RGBA_INTEGER,gl.UNSIGNED_INT,D,(b*m.C+a0)*32) }
+const aimPane_=n=>{ C=R=2;CX=CY=1;ASP=1; return aim({},0,0,0,n<8?n*PI/4:0,n<8?0:n==8?PI/2:-PI/2,PI/2) };
+/* new cells from a typesetter: only the tiles that were set. a block is either in large type or in small type, never both */
+function hang(s,unit,n,g,x,y,m){
+  const w=g.w||g.C,h=g.h||g.R,tw=w>>3,th=h>>3,p=s[n]; if(p.C!=g.C||p.R!=g.R){ p.C=g.C;p.R=g.R;p.tw=g.C>>3;p.th=g.R>>3;p.tk.fill(-99) }
+  const D=new Uint32Array(g.buf); gl.activeTexture(gl.TEXTURE0+unit); gl.pixelStorei(gl.UNPACK_ALIGNMENT,4); gl.pixelStorei(gl.UNPACK_ROW_LENGTH,w);
+  let all=true; for(let i=0;i<tw*th&&all;i++)if(!g.mask[i])all=false; if(all)gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,x,y,n,w,h,1,gl.RGBA_INTEGER,gl.UNSIGNED_INT,D);
+  for(let b=0;b<th;b++)for(let a=0;a<tw;a++){ if(!g.mask[b*tw+a])continue; const a0=a; while(a<tw&&g.mask[b*tw+a]){ const q=(b+(y>>3))*p.tw+a+(x>>3); p.tk[q]=g.mask[b*tw+a]==1?m.tick:-99; p.o.set(m.o,q*4); p.o[q*4+3]=m.lift; a++ }
+    if(!all)gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,x+a0*8,y+b*8,n,(a-a0)*8,8,1,gl.RGBA_INTEGER,gl.UNSIGNED_INT,D,(b*w+a0)*32) }
   gl.pixelStorei(gl.UNPACK_ROW_LENGTH,0);
+}
+function hangPane(m){
+  const n=m.n,a=m.a,tw=a.C>>3; if(m.f){ const f=m.f,k=new Uint8Array(f.mask.length).fill(2); f.mask.forEach((v,i)=>{if(v)k[i]=1}); hang(fine,2,n,{...f,mask:k},f.x,f.y,m) }
+  hang(pane,0,n,a,0,0,m); if(n>7)return; const F=fine[n]; if(!F.C)return; if(F.C!=a.C*FINE){ F.C=0;F.tk.fill(-99);return }
+  for(let b=0;b<a.R>>3;b+=2)for(let i=0;i<tw;i+=2)if([0,1,tw,tw+1].some(d=>a.mask[b*tw+i+d]==1))for(let j=0;j<3;j++)for(let k=0;k<3;k++)F.tk[(b/2*3+j)*F.tw+i/2*3+k]=-99;
 }
 
 /* ---------- loose characters ---------- */
@@ -1843,10 +1884,12 @@ function neonLetter(ch,x,y,z,lh,c,fx,fz){ const u=lh/6,rx=fz,rz=-fx,s=u*.62,k=mi
 let ready=false, W=null, S=null, got=[], sent=[], doneTick=-1; const stat={ticks:0,t0:0,hz:0};
 const tellCity=(...q)=>sent.push(q);
 function hire(){
-  const url=URL.createObjectURL(new Blob([$('city').textContent,'\n',$('typesetter').textContent],{type:'text/javascript'}));
-  W=new Worker(url); W.onerror=e=>{ console.error(e); say_('the typesetter stopped: '+e.message) };
-  W.onmessage=e=>{ const m=e.data; if(m.k=='pane')got.push(m); else if(m.k=='state')hear_(m); else if(m.k=='snd'){ if(Snd.c&&(m.f!='set'||!Snd.muted))Snd[m.f](...m.a) } else if(m.k=='done'){ doneTick=m.tick; stat.ticks++ } else if(m.k=='load')say_(`${m.t} ... ${floor(m.p*100)}%`); else if(m.k=='ready'){ ready=true; doors() } };
-  W.postMessage({k:'type',INK,RAMP});
+  const url=URL.createObjectURL(new Blob([$('city').textContent,'\n',$('typesetter').textContent],{type:'text/javascript'})), cores=navigator.hardwareConcurrency||4, n=+(location.hash.match(/crew=(\d)/)||[0,cores>=8?3:cores>=4?2:1])[1], crew=[], ports=[]; let up=0;
+  for(let i=0;i<n;i++){ const w=new Worker(url); crew.push(w);
+    w.onerror=e=>{ console.error(e); if(!ready||!i)say_('a typesetter stopped: '+e.message) };
+    w.onmessage=e=>{ const m=e.data; if(m.k=='pane')got.push([m,w]); else if(m.k=='state')hear_(m); else if(m.k=='snd'){ if(Snd.c&&(m.f!='set'||!Snd.muted))Snd[m.f](...m.a) } else if(m.k=='done'){ doneTick=m.tick; stat.ticks++ } else if(m.k=='level'){ opt.start=m.level;saveOpt() } else if(m.k=='load')say_(`${m.t} ... ${floor(m.p*100)}%`); else if(m.k=='ready'){ if(++up==n){ W.postMessage({k:'go'}); ready=true; doors() } } } }
+  W=crew[0]; for(let i=1;i<n;i++){ const c=new MessageChannel(); ports.push(c.port1); crew[i].postMessage({k:'type',INK,RAMP,lead:false,ports:[c.port2]},[c.port2]) }
+  W.postMessage({k:'type',INK,RAMP,lead:true,level:opt.start,ports},ports);
 }
 /* news from the city */
 let rideErr=0; const seen={note:0,cap:0,word:'',cab:false}; let noteT=0,capT=0,TT=0;
@@ -1909,7 +1952,7 @@ let floorY=0; function toCity(m){ const c=cos(rig.r),s=sin(rig.r),o=new Array(16
 function toggleMenu(){ if(menu){menu=null;return} const y=atan2(eyes.f[2],eyes.f[0]); menu={x:now3.x+cos(y)*1.5,y:now3.y-.1,z:now3.z+sin(y)*1.5,hot:0,items:[]} }
 function menuItems(){ const on=v=>v?'on':'off', t=k=>()=>{opt[k]=!opt[k];saveOpt()}, vr=mode=='vr';
   return [['go on',()=>{menu=null}],[`turning: ${opt.smooth?'smooth':'in steps'}`,t('smooth')],[`comfort frame: ${on(opt.vig)}`,t('vig')],[`sitting down: ${on(opt.seat)}`,()=>{opt.seat=!opt.seat;saveOpt();rig.off=0;sized=false}],[`walk with: ${opt.swap?'right':'left'} hand`,t('swap')],
-    [`type size: ${opt.size<0?'automatic':opt.size+1+' of '+SIZES.length}`,()=>{opt.size=opt.size>=SIZES.length-1?-1:opt.size+1;saveOpt();tellCity('size',opt.size)}],[`sound: ${on(!Snd.muted)}`,()=>Snd.mute()],...(S&&S.free?[[S.want?'bring the night back':'open the shutter',()=>{tellCity('sky');menu=null}]]:[]),['how to',()=>{menu=null;card=60;cardAt=null}],[vr?'leave vr':'leave',()=>{menu=null;vr?session&&session.end():pause()}]] }
+    [`detail: ${opt.level<0?'automatic':opt.level+1+' of '+LEVELS.length}`,()=>{opt.level=opt.level>=LEVELS.length-1?-1:opt.level+1;saveOpt();W.postMessage({k:'fix',level:opt.level})}],[`sound: ${on(!Snd.muted)}`,()=>Snd.mute()],...(S&&S.free?[[S.want?'bring the night back':'open the shutter',()=>{tellCity('sky');menu=null}]]:[]),['how to',()=>{menu=null;card=60;cardAt=null}],[vr?'leave vr':'leave',()=>{menu=null;vr?session&&session.end():pause()}]] }
 function menuRay(){ // which line is the hand (or the nose) on?
   const h=hands.find(h=>h.point), o=h?[h.r[12],h.r[13],h.r[14]]:[now3.x,now3.y,now3.z], d=h?[-h.r[8],-h.r[9],-h.r[10]]:eyes.f, nx=now3.x-menu.x,nz=now3.z-menu.z,l=hypot(nx,nz)||1, q=(d[0]*nx+d[2]*nz)/l; if(q>-.05)return;
   const t=((menu.x-o[0])*nx+(menu.z-o[2])*nz)/l/q, y=o[1]+d[1]*t, i=floor((menu.y+menu.items.length*.075/2-y)/.075); if(t>0&&i>=0&&i<menu.items.length){ if(menu.hot!=i)buzz(.15,12); menu.hot=i } }
@@ -1954,19 +1997,19 @@ function rainFall(s){ const n=min(s.nrain,s.rain.length/3), ey=now3.y+1; for(let
 /* ---------- one frame of the display ---------- */
 const mul=(a,b)=>{ const o=new Float32Array(16); for(let i=0;i<4;i++)for(let j=0;j<4;j++)o[i*4+j]=a[j]*b[i*4]+a[4+j]*b[i*4+1]+a[8+j]*b[i*4+2]+a[12+j]*b[i*4+3]; return o };
 const inv=m=>{ const o=new Float32Array(16); for(let i=0;i<3;i++){ for(let j=0;j<3;j++)o[i*4+j]=m[j*4+i]; o[12+i]=-(m[i*4]*m[12]+m[i*4+1]*m[13]+m[i*4+2]*m[14]) } o[15]=1; return o };
-let nTiles=0; const NEAR_=.05,FAR_=900;
-function setTiles(){ nTiles=0; const d=tileData; for(let n=0;n<PANES;n++){ const p=pane[n]; if(!p.C)continue; const kx=n<8?T8/(p.C/2):2/p.C,ky=n<8?2/p.R:2/p.R, [f,r,u]=basis[n];
-  for(let b=0,q=0;b<p.th;b++)for(let a=0;a<p.tw;a++,q++){ const k=p.tk[q]; if(k<0)continue; const o=q*4,ox=p.o[o],oy=p.o[o+1],oz=p.o[o+2]; if(k<doneTick-1&&hypot(ox-now3.x,oy-now3.y,oz-now3.z)>.35)continue;        // typeset too long ago, from too far away
+let nTiles=0,nLarge=0; const NEAR_=.05,FAR_=900;
+function setTiles(){ nTiles=0; const d=tileData; for(const s of [pane,fine]){ s.forEach((p,n)=>{ if(!p.C)return; const kx=n<8?T8/(p.C/2):2/p.C,ky=2/p.R, [f,r,u]=basis[n];
+  for(let b=0,q=0;b<p.th;b++)for(let a=0;a<p.tw;a++,q++){ const k=p.tk[q]; if(k<0)continue; const o=q*4,ox=p.o[o],oy=p.o[o+1],oz=p.o[o+2]; if(k<validTick-1&&hypot(ox-now3.x,oy-now3.y,oz-now3.z)>.35)continue;      // typeset too long ago, from too far away
     const x=(a*8+4-p.C/2)*kx,y=-(b*8+4-p.R/2)*ky,X=f[0]+r[0]*x+u[0]*y,Y=f[1]+r[1]*x+u[1]*y,Z=f[2]+r[2]*x+u[2]*y; if((X*eyes.f[0]+Y*eyes.f[1]+Z*eyes.f[2])/hypot(X,Y,Z)<viewCos)continue;
-    const t=nTiles++*7; d[t]=n;d[t+1]=a;d[t+2]=b;d[t+3]=p.o[o+3];d[t+4]=ox;d[t+5]=oy;d[t+6]=oz } } }
+    const t=nTiles++*7; d[t]=n;d[t+1]=a;d[t+2]=b;d[t+3]=p.o[o+3];d[t+4]=ox;d[t+5]=oy;d[t+6]=oz } }); if(s==pane)nLarge=nTiles } }
 const basis=[...Array(PANES)].map((_,i)=>{ const K=aimPane_(i); return [[K.fx,K.fy,K.fz],[K.rx,K.ry,K.rz],[K.ux,K.uy,K.uz]] });
 let viewCos=.1;
 function draw(views,fb){
   const {cells,loose,veil}=G; setTiles(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.colorMask(true,true,true,true); gl.depthMask(true); gl.disable(gl.SCISSOR_TEST); gl.clearColor(0,0,0,1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
   gl.bindBuffer(gl.ARRAY_BUFFER,G.tb); if(nTiles)gl.bufferSubData(gl.ARRAY_BUFFER,0,tileData,0,nTiles*7); gl.bindBuffer(gl.ARRAY_BUFFER,G.ib); if(nInk)gl.bufferSubData(gl.ARRAY_BUFFER,0,inkData,0,nInk*IS);
-  const dim=f32(20),tn=f32(20); pane.forEach((p,i)=>{ if(!p.C)return; dim[i*2]=p.C;dim[i*2+1]=p.R;tn[i*2]=i<8?T8/(p.C/2):2/p.C;tn[i*2+1]=2/p.R });
+  const sizes=s=>{ const dim=f32(20),tn=f32(20); s.forEach((p,i)=>{ if(!p.C)return; dim[i*2]=p.C;dim[i*2+1]=p.R;tn[i*2]=i<8?T8/(p.C/2):2/p.C;tn[i*2+1]=2/p.R }); return [dim,tn] }, both=[[0,0,nLarge,...sizes(pane)],[2,nLarge,nTiles-nLarge,...sizes(fine)]];
   for(const v of views){ const vp=mul(v.p,inv(v.m)); gl.viewport(v.x,v.y,v.w,v.h);
-    gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.useProgram(cells.p); gl.uniformMatrix4fv(cells.u.vp,false,vp); gl.uniform3f(cells.u.eye,v.m[12],v.m[13],v.m[14]); gl.uniform1f(cells.u.lift,lift.y); gl.uniform1f(cells.u.dim_,1-.74*(S&&S.hear||0)); gl.uniform2fv(cells.u.dim,dim); gl.uniform2fv(cells.u.tn,tn); gl.bindVertexArray(G.va); if(nTiles)gl.drawElementsInstanced(gl.TRIANGLES,384,gl.UNSIGNED_SHORT,0,nTiles);
+    gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.useProgram(cells.p); gl.uniformMatrix4fv(cells.u.vp,false,vp); gl.uniform3f(cells.u.eye,v.m[12],v.m[13],v.m[14]); gl.uniform1f(cells.u.lift,lift.y); gl.uniform1f(cells.u.dim_,1-.74*(S&&S.hear||0)); gl.bindVertexArray(G.va); gl.bindBuffer(gl.ARRAY_BUFFER,G.tb); for(const [unit,at,n,dim,tn] of both)if(n){ gl.uniform1i(cells.u.cells,unit); gl.uniform2fv(cells.u.dim,dim); gl.uniform2fv(cells.u.tn,tn); gl.vertexAttribPointer(0,4,gl.FLOAT,false,28,at*28); gl.vertexAttribPointer(1,3,gl.FLOAT,false,28,at*28+16); gl.drawElementsInstanced(gl.TRIANGLES,384,gl.UNSIGNED_SHORT,0,n) }
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.useProgram(loose.p); gl.uniformMatrix4fv(loose.u.vp,false,vp); gl.bindVertexArray(G.vb); inkFrom(0); if(nWorld)gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,nWorld);
     gl.disable(gl.DEPTH_TEST); const k=opt.vig&&mode=='vr'?moving*.96:0; if(k>.02||blink>0){ gl.useProgram(veil.p); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.uniform4f(veil.u.p,v.p[0],v.p[5],v.p[8],v.p[9]); gl.uniform2f(veil.u.k,k,min(1,blink*1.6)); gl.bindVertexArray(G.vc); gl.drawArrays(gl.TRIANGLES,0,3); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA) }
     if(nInk>nWorld){ gl.useProgram(loose.p); gl.bindVertexArray(G.vb); inkFrom(nWorld); gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,nInk-nWorld) } }
@@ -1981,10 +2024,14 @@ function report(dt,ah,av){
   W.postMessage({k:'pose',dt,head:[now3.x,now3.y,now3.z],view:[...f,...eyes.r,...eyes.u,ah+m,av+m],ray:input.ray,hand:input.hand,hear:input.hear,playing:live(),me:{x:me.x,y:me.y,z:me.z,on:me.on,speed:me.speed,vx:me.vx,vz:me.vz,yaw:atan2(f[2],f[0])},q:sent.splice(0)});
 }
 const setEyes=m=>{ now3.x=m[12];now3.y=m[13];now3.z=m[14]; eyes.r=[m[0],m[1],m[2]];eyes.u=[m[4],m[5],m[6]];eyes.f=[-m[8],-m[9],-m[10]] };
-let last=0,frameDt=.016,sized=false;
-function common(t){ frameDt=clamp((t-last)/1000,.001,.1); last=t; TT+=frameDt; if(S)TT+=(S.T+.03-TT)*.02; T=TT; blink=max(0,blink-frameDt*2.6); for(const m of got.splice(0)){ hangPane(m); W.postMessage({k:'buf',buf:m.buf},[m.buf]) } }
+let last=0,frameDt=.016,sized=false,validTick=-1;
+/* does the headset keep up? if it goes on missing frames, the type gets a little larger. if that does not help, type was not the problem */
+const pace={n:0,miss:0,bad:0,was:1,vain:0,best:99};
+function keepPace(ms){ if(ms>250||ms<=0)return; pace.best=min(pace.best*1.0005,max(6,ms)); const want=session.frameRate?1000/session.frameRate:pace.best; if(ms>want*1.5)pace.miss++; if(++pace.n<60)return;
+  const m=pace.miss/pace.n; pace.n=pace.miss=0; if(m<.15){pace.bad=0;return} if(++pace.bad<2||pace.vain>1||opt.level>=0||!S||card>0)return; pace.vain=m>pace.was*.8?pace.vain+1:0; pace.was=m; pace.bad=-1; W.postMessage({k:'slow'}) }
+function common(t){ frameDt=clamp((t-last)/1000,.001,.1); last=t; TT+=frameDt; if(S)TT+=(S.T+.03-TT)*.02; T=TT; blink=max(0,blink-frameDt*2.6); const t0=performance.now(); while(got.length){ const [m,w]=got.shift(); hangPane(m); const b=m.f?[m.a.buf,m.f.buf]:[m.a.buf]; w.postMessage({k:'buf',b},b); if(got.length<12&&performance.now()-t0>1.2)break } validTick=got.length?min(doneTick,...got.map(g=>g[0].tick-1)):doneTick }    // about a millisecond of it for each frame of the display, never a pile
 function xrFrame(t,frame){
-  if(!session)return; session.requestAnimationFrame(xrFrame); if(gl.isContextLost())return; common(t); const pose=frame.getViewerPose(space); if(!pose)return;
+  if(!session)return; session.requestAnimationFrame(xrFrame); if(gl.isContextLost())return; keepPace(t-last); common(t); const pose=frame.getViewerPose(space); if(!pose)return;
   const h=pose.transform.matrix, L=[h[12],h[13],h[14]], dt=frameDt;
   if(!sized){ const y=L[1]; rig.off=!hasFloor?1.62-y:opt.seat||y<1.05?1.62-y:0; if(!lastH){ lastH=L; const g=atan2(-h[10],-h[8]); rig.r=g-me.yaw; } sized=true }             // sitting, or no floor: be as tall as the city expects
   const a=spin(L),b=spin(lastH); lastH=L; const dx=a[0]-b[0],dz=a[1]-b[1]; if(hypot(dx,dz)<1)go(me,dx,dz);                                                                      // your own steps count too, and walls stop them
@@ -1994,7 +2041,7 @@ function xrFrame(t,frame){
 }
 function flatFrame(t){
   requestAnimationFrame(flatFrame); if(session||gl.isContextLost())return; common(t); const dt=frameDt, d=min(devicePixelRatio||1,2),w=max(1,round(innerWidth*d)),h=max(1,round(innerHeight*d)); if(canvas.width!=w||canvas.height!=h){canvas.width=w;canvas.height=h}
-  const K={}; C=R=2;ASP=1; if(mode=='title'){ const a=TT*.045; aim(K,-27+7*sin(a),2.1+.5*sin(a*1.7),.8+1.6*cos(a*.8),.13+.16*sin(a*1.3),.06+.04*sin(a*2.1),1) }
+  const K={}; C=R=2;CX=CY=1;ASP=1; if(mode=='title'){ const a=TT*.045; aim(K,-27+7*sin(a),2.1+.5*sin(a*1.7),.8+1.6*cos(a*.8),.13+.16*sin(a*1.3),.06+.04*sin(a*2.1),1) }
   else { input.f=down('KeyW')-down('KeyS');input.s=down('KeyD')-down('KeyA');input.run=!!down('ShiftLeft','ShiftRight');input.hear=!!down('KeyQ'); look_.yaw+=(down('ArrowRight')-down('ArrowLeft'))*dt*2;look_.pitch=clamp(look_.pitch+(down('ArrowUp')-down('ArrowDown'))*dt*1.3,-1.45,1.45); aim(K,0,0,0,look_.yaw,look_.pitch,1); eyes.f=[K.fx,K.fy,K.fz]; walk(dt); aim(K,me.x,me.y+me.eye+me.lag,me.z,look_.yaw,look_.pitch,1) }
   const m=[K.rx,K.ry,K.rz,0,K.ux,K.uy,K.uz,0,-K.fx,-K.fy,-K.fz,0,K.x,K.y,K.z,1]; setEyes(m); hands.length=0; if(!ready)return;
   const ty=tan(.62),tx=ty*w/h,q=(FAR_+NEAR_)/(NEAR_-FAR_), p=[1/tx,0,0,0,0,1/ty,0,0,0,0,q,-1,0,0,2*FAR_*NEAR_/(NEAR_-FAR_),0]; report(dt,atan2(tx,1)+.03,atan2(ty,1)+.05); cast(dt); draw([{m,p,x:0,y:0,w,h}],null);
@@ -2008,7 +2055,7 @@ async function doors(){
   b.disabled=!(ready&&canVR); if(!ready)return; say_(canVR?(begun?'the rain kept going.':'ready.'):!isSecureContext?'webxr needs https (or localhost).':navigator.xr?'this browser has webxr, but no headset it can use. on steam frame: steamos beta channel, chromium 157 or later.':'this browser has no webxr. on steam frame: steamos beta channel, chromium 157 or later.');
 }
 if(navigator.xr&&navigator.xr.addEventListener)navigator.xr.addEventListener('devicechange',doors);
-function begin(m){ mode=m; document.body.classList.add('play'); Snd.start(); tellCity('size',opt.size); if(!begun){ begun=true; me.x=-50.5;me.y=0;me.z=1.2;me.yaw=.10; card=40; cardAt=null; tellCity('begin') } hudYaw=me.yaw }
+function begin(m){ mode=m; document.body.classList.add('play'); Snd.start(); W.postMessage({k:'fix',level:opt.level}); if(!begun){ begun=true; me.x=-50.5;me.y=0;me.z=1.2;me.yaw=.10; card=40; cardAt=null; tellCity('begin') } hudYaw=me.yaw }
 function pause(){ me.yaw=look_.yaw; mode='title'; menu=null; for(const k in keys)keys[k]=false; document.body.classList.remove('play'); if(document.pointerLockElement)document.exitPointerLock(); doors() }
 $('vr').addEventListener('click',async()=>{
   if(session||!ready)return; $('vr').disabled=true; let s=null; try{ Snd.start(); s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']}); await gl.makeXRCompatible();
