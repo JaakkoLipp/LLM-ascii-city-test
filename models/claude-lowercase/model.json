@@ -1,1 +1,5 @@
-{ "name": "Claude (lowercase)", "vendor": "Anthropic" }
+{
+  "name": "Claude (lowercase)",
+  "vendor": "Anthropic",
+  "notes": "Two ways in: the original for keyboard and mouse, and a VR version for Steam Frame and other WebXR headsets."
+}
