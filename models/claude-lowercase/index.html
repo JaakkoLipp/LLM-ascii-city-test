@@ -1387,15 +1387,20 @@ function steam(K){ for(const v of vents){ if(hypot(v.x-K.x,v.z-K.z)>42||abs(v.y-
    everything you hear is computed here: noise, a few oscillators, and a room made of decaying static.
    the city has one tune. it is seven notes long and it has lost all of them. */
 const TUNE=[293.66,329.63,440,369.99,493.88,587.33,739.99], BEAT=[0,1,2,3.5,4.5,5.5,7];     // s u n r i s e
-const Snd={c:null,muted:false,t:0,next:9,
+const Snd={c:null,muted:false,t:0,next:9,roof:-1,ear:1,
   start(){
     if(this.c){ this.c.resume&&this.c.resume().catch(()=>{}); return } const A=window.AudioContext||window.webkitAudioContext; if(!A)return; let c; try{c=this.c=new A()}catch(e){return}
     const G=(v,to)=>{const n=c.createGain();n.gain.value=v;n.connect(to);return n}, F=(type,f,q,to)=>{const n=c.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=q;n.connect(to);return n}, sr=c.sampleRate; this.G=G;this.F=F;
     const lim=c.createDynamicsCompressor(); lim.threshold.value=-14; lim.connect(c.destination); this.out=G(this.muted?0:.85,lim);
     const ir=c.createBuffer(2,sr*2.8|0,sr); for(let h=0;h<2;h++){const d=ir.getChannelData(h);let l=0;for(let i=0;i<d.length;i++){const k=i/d.length;l+=((Math.random()*2-1)-l)*(.75-.6*k);d[i]=l*pow(1-k,3.4)}} const cv=c.createConvolver();cv.buffer=ir;cv.connect(G(.9,this.out));this.wet=G(1,cv);
     const nb=this.noise=c.createBuffer(1,sr*4,sr),nd=nb.getChannelData(0); for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
-    const loop=(to,rate=1)=>{const s=c.createBufferSource();s.buffer=nb;s.loop=true;s.playbackRate.value=rate;s.connect(to);s.start();return s};
-    this.rainG=G(0,this.out);this.rainF=F('lowpass',7000,.3,this.rainG);loop(F('highpass',900,.2,this.rainF));this.dripG=G(0,this.out);loop(F('bandpass',340,.5,this.dripG),.6);
+    const loop=(to,rate=1,b=nb)=>{const s=c.createBufferSource();s.buffer=b;s.loop=true;s.playbackRate.value=rate;s.connect(to);s.start();return s};
+    /* rain is not static. it is a great many small dull taps, each somewhere between your ears: `per` of them a second, `ms` long, lo..hi Hz */
+    const taps=(len,per,lo,hi,ms,few)=>{ const sr=22050,n=sr*len|0,x=700,l=f32(n+x),r=f32(n+x); let sum=0;               // half the usual rate: there is nothing high in it
+      for(let k=per*len;k>0;k--){ const w=TAU*lo*pow(hi/lo,Math.random())/sr,z=2*cos(w),m=sr*ms*(.5+Math.random())*.001|0,p=Math.random(),v=pow(Math.random(),few)*sqrt(TAU*lo/sr/w),vl=v*(1-.7*p),vr=v*(.3+.7*p),i=Math.random()*n|0,q=i+((1-p)*.0011*sr|0);
+        for(let j=0,a=-sin(w),e=0;j<m;j++){ const u=(1-j/m)**2*e,t=z*e-a; l[i+j]+=u*vl; r[q+j]+=u*vr; a=e;e=t } }
+      for(let i=0;i<x;i++){l[i]+=l[n+i];r[i]+=r[n+i]} for(let i=0;i<n;i+=7)sum+=l[i]*l[i]; const k=.1/sqrt(sum*7/n),b=c.createBuffer(2,n,sr),L=b.getChannelData(0),R=b.getChannelData(1); for(let i=0;i<n;i++){L[i]=l[i]*k;R[i]=r[i]*k} return b };
+    this.rainG=G(0,this.out);this.rainF=F('lowpass',2200,.3,this.rainG);loop(this.rainF,1,taps(11,460,240,1700,9,1.5));this.dripG=G(0,this.out);loop(this.dripG,1,taps(17,9,170,620,15,1.5));
     this.windG=G(0,this.out);this.windF=F('bandpass',420,1.2,this.windG);loop(this.windF,.5);this.railG=G(0,this.out);this.railF=F('lowpass',160,.8,this.railG);loop(this.railF,.7);
     this.low=G(.0,this.out);const lf=F('lowpass',240,.7,this.low);for(const [f,t,v] of [[73.42,'sawtooth',.5],[73.8,'sawtooth',.4],[110,'triangle',.6],[146.83,'triangle',.25],[36.7,'sine',.9]]){const o=c.createOscillator();o.type=t;o.frequency.value=f;o.connect(G(v,lf));o.start()}
     this.humG=G(0,this.out);const hf=F('bandpass',700,.8,this.humG);for(const f of [100,200.6,300.5]){const o=c.createOscillator();o.type='sawtooth';o.frequency.value=f;o.connect(G(.35,hf));o.start()}
@@ -1410,7 +1415,7 @@ const Snd={c:null,muted:false,t:0,next:9,
   hiss(dur,{f=1000,q=1,type='bandpass',vol=.1,pan=0,wet=.1,at=0,to=f,a=.003}={}){ if(!this.c||this.muted||vol<=.0008)return; const c=this.c,t=c.currentTime+at,s=c.createBufferSource(),l=c.createBiquadFilter(),g=this.node(0,pan,wet); s.buffer=this.noise;l.type=type;l.Q.value=q;l.frequency.setValueAtTime(f,t);if(to!=f)l.frequency.exponentialRampToValueAtTime(to,t+dur);
     g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+a);g.gain.exponentialRampToValueAtTime(.0001,t+dur); s.connect(l);l.connect(g);s.start(t,Math.random()*3);s.stop(t+dur+.03) },
   bell(f,at=0,vol=.1,pan=0){ this.tone(f,2.6,{vol,pan,at,wet:.7});this.tone(f*2.003,1.5,{vol:vol*.35,pan,at,wet:.7});this.tone(f*4.01,.35,{vol:vol*.18,pan,at,wet:.4}) },
-  step(m,run,land){ const v=(run?.10:.065)*(land?1.8:1),j=.85+Math.random()*.3; if(m==GRATE||m==METAL){this.tone(210*j,.16,{type:'triangle',vol:v*.5,wet:.35});this.tone(533*j,.10,{vol:v*.35,wet:.35});this.hiss(.05,{f:2600,vol:v*.5})} else if(m==TILE){this.hiss(.045,{f:1500*j,q:2,vol:v,wet:.25})} else if(m==SOFT||m==WOOD)this.hiss(.09,{f:(m==WOOD?420:220)*j,q:1.4,vol:v*1.3}); else {this.hiss(.07,{f:330*j,q:1,vol:v*1.4});if(raining>.05)this.hiss(.12,{f:3800*j,q:.7,vol:v*.5,at:.015})} },
+  step(m,run,land){ const v=(run?.10:.065)*(land?1.8:1),j=.85+Math.random()*.3; if(m==GRATE||m==METAL){this.tone(210*j,.16,{type:'triangle',vol:v*.5,wet:.35});this.tone(533*j,.10,{vol:v*.35,wet:.35});this.hiss(.05,{f:2600,vol:v*.5})} else if(m==TILE){this.hiss(.045,{f:1500*j,q:2,vol:v,wet:.25})} else if(m==SOFT||m==WOOD)this.hiss(.09,{f:(m==WOOD?420:220)*j,q:1.4,vol:v*1.3}); else {this.hiss(.07,{f:330*j,q:1,vol:v*1.4});if(raining>.05)this.hiss(.11,{f:1300*j,q:.8,vol:v*.4,at:.015})} },
   blip(v,src){ const [g,p]=src?this.at(src.x,src.y+1.4,src.z,16):[1,0]; this.tone((150+v*420)*(.92+Math.random()*.2),.055,{type:v>.7?'square':'triangle',vol:(v>.7?.022:.05)*(.35+.65*g),pan:p,wet:.12,lp:1900}) },
   zap(x,y,z){ const [g,p]=this.at(x,y,z,60); for(let i=0;i<9;i++){const t=i*.055+Math.random()*.08;this.hiss(.03,{f:3200,q:.8,vol:.16*g*(1-i*.05),pan:p,at:t});this.tone(120,.05,{type:'square',vol:.05*g,pan:p,at:t,lp:900})} this.tone(100,1.8,{type:'sawtooth',vol:.05*g,pan:p,at:.5,a:.4,lp:600,wet:.4}) },
   shutter(x,y,z){ const [g,p]=this.at(x,y,z,45); for(let i=0;i<26;i++)this.hiss(.05,{f:900+i*16,q:3,vol:.11*g,pan:p,at:i*.088,wet:.3}); this.hiss(.3,{f:240,vol:.3*g,pan:p,at:2.3,wet:.5}) },
@@ -1428,7 +1433,8 @@ const Snd={c:null,muted:false,t:0,next:9,
     this.hiss(16,{f:70,type:'lowpass',vol:.5,a:3,wet:.4}); for(let i=0;i<9;i++)this.tone(90+Math.random()*60,2.2,{type:'sawtooth',to:60,vol:.03,at:1+i*1.9,lp:420,a:.5,wet:.8}); for(let i=0;i<5;i++)TUNE.forEach((f,k)=>this.bell(f*(i>2&&k>3?1:1),14+i*13+BEAT[k]*(.5+i*.04),.045+.006*i)) },
   /* once per frame: weather, wires, whatever is close */
   world(dt){ if(!this.c||this.muted)return; this.t+=dt; if(this.t<.1)return; this.t=0; const c=this.c,n=c.currentTime,S=(p,v,k=.18)=>p.setTargetAtTime(v,n,k), under=me.y<-2,ind=dry(me.x,me.y+1,me.z)&&!under,high=me.y>25;
-    S(this.rainG.gain,raining*(under?.012:ind?.05:.085));S(this.rainF.frequency,under?500:ind?1500:7500);S(this.dripG.gain,raining*(under?.02:ind?.10:.03));S(this.windG.gain,(high?.10:.012)*(1+.6*sin(T*.4))+dawn*.02);S(this.windF.frequency,(high?420:260)+130*sin(T*.31)+90*sin(T*.83));
+    const k=under?2:ind?1:0; if(k!=this.roof){this.roof=k;this.ear=1} this.ear=max(.55,this.ear-.0025);      // step in or out and you hear the rain again; stay, and you stop noticing it
+    const w=raining*this.ear*(.5+.5*noise(T*.09,1.7,5))*(1-.85*hear); S(this.rainG.gain,w*[.115,.055,.012][k],.5);S(this.rainF.frequency,[2200,800,350][k],.4);S(this.dripG.gain,w*[.022,.018,.014][k],.5);S(this.windG.gain,(high?.10:.012)*(1+.6*sin(T*.4))+dawn*.02);S(this.windF.frequency,(high?420:260)+130*sin(T*.31)+90*sin(T*.83));
     S(this.low.gain,(.030+.004*home)*(1-dawn*.7),1); let h=0; for(const Q of ORDER){const q=quest[Q]; if(power[q.k]>.1){const s=q.sign;h=max(h,1-hypot(s.x-cam.x,s.y-cam.y,s.z-cam.z)/13)}} S(this.humG.gain,max(0,h)**2*.028);
     const [tg]=this.at(clamp(cam.x,train.x-20,train.x+20),-5,35,60); S(this.railG.gain,min(1,abs(train.v)/9)*tg*(under?.9:.35));S(this.railF.frequency,110+abs(train.v)*22);
     const [mg]=this.at(lift.x,lift.y+1,lift.z,16),[cg]=this.at(59,3,-12,34); S(this.motG.gain,max(abs(lift.v)>.1?mg*.10:0,hook.moving?cg*.10:0));S(this.mot.frequency,hook.moving?44:58+abs(lift.v)*4); }
