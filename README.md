@@ -25,6 +25,18 @@ scripts/build-manifest.mjs  scans models/ and writes demos.json
 
 Local preview: `node scripts/build-manifest.mjs && python3 -m http.server`, then open http://localhost:8000.
 
+## VR (Steam Frame and other WebXR headsets)
+
+`models/claude-lowercase/vr.html` is a WebXR port of *lowercase*. Open it in the headset's browser and press **enter vr**.
+
+* Steam Frame needs a browser with immersive WebXR: SteamOS beta channel (0.5.7 or later) and Chromium 157 or later.
+* WebXR only works over HTTPS or on `localhost`, so use the Pages site rather than opening the file.
+* Without a headset, **walk on this screen** runs the same renderer with keyboard and mouse.
+
+A worker runs the city and typesets it onto panes of characters that stand still around your head. The page draws every
+character at its real depth for each eye, at the headset's own frame rate. Type size adapts to the speed of the device
+(or can be fixed in the menu, left stick click).
+
 One-time setup: in *Settings → Pages*, set **Source** to **GitHub Actions**.
 (If Pages is instead served straight from the branch, the portal falls back to listing `models/` via the GitHub API.)
 
