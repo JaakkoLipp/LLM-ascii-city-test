@@ -49,6 +49,15 @@ const kb = (n) => n ? (n / 1024).toFixed(0) + " KB" : "";
 const day = (d) => d ? d.slice(0, 10) : "";
 const slugName = (s) => s.split(/[-_]/).map((w) => /^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1)).join(" ").replace(/(\d) (\d)/g, "$1.$2");
 
+// The <title> of a demo, from the first few KB of the file.
+async function pageTitle(path) {
+  try {
+    const r = await fetch(path, { headers: { Range: "bytes=0-4095" } });
+    const m = r.ok && (await r.text()).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    return m ? new DOMParser().parseFromString(m[1], "text/html").body.textContent.trim() : null;
+  } catch { return null; }
+}
+
 // Primary source: demos.json built by the Pages workflow.
 // Fallback: list models/ via the GitHub API (works when Pages serves the branch directly).
 async function loadManifest() {
@@ -70,6 +79,7 @@ async function loadManifest() {
     if (m[2] === "model.json") e.metaPath = n.path;
   }
   const models = Object.values(bySlug);
+  await Promise.all(models.flatMap((m) => m.demos).map(async (d) => { d.title = await pageTitle(d.path) || d.title; }));
   await Promise.all(models.map(async (m) => {
     if (!m.metaPath) return;
     try {
