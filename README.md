@@ -38,6 +38,17 @@ still around your head. What is far away is set in smaller type. The page draws 
 eye, at the headset's own frame rate. Detail settles in the first seconds and after that only goes down, if the typesetting
 or the headset cannot keep up. It can also be fixed in the menu (left stick click, **detail**).
 
+### Icon of the Seas
+
+`models/claude-icon-of-the-seas/index.html` is a model of the cruise ship *Icon of the Seas* at sea, in one file with
+three.js built in. One unit is one metre. Proportions come from a side-on photograph and the published plans of decks 15 to 17;
+what those do not show (the inner courtyards, the dome's interior, the landing circle on the bow) is an approximation.
+
+* On a screen: drag, scroll or pinch. Keys `1` to `8` change where you stand, `T` the time of day, `H` sounds the horn.
+  `#view=pool&time=night` in the address opens a given place and time.
+* In a headset the ship starts as a model about 1.4 m long. Grip to move it, grip with both hands to turn and resize it.
+  The menu (B or Y; a quick pinch with bare hands) puts you on board at full size. Left stick walks, right stick turns, A or X goes to the next place.
+
 One-time setup: in *Settings → Pages*, set **Source** to **GitHub Actions**.
 (If Pages is instead served straight from the branch, the portal falls back to listing `models/` via the GitHub API.)
 
